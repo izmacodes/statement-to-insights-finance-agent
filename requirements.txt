@@ -8,4 +8,5 @@ langchain-google-genai
 pandas
 pdfplumber
 python-dotenv
-tabulate
+tabulatelangchain-chroma==0.2.6
+langchain-ollama==0.3.10
