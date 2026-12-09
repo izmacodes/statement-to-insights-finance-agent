@@ -844,7 +844,7 @@ def create_phase3_app(db=None):
         steps = phase3_db.get_steps_for_case(cid)
         timing = phase3_engine.compute_timing_snapshot(row, steps)
         open_alerts = phase3_engine.list_alerts(case_id=cid, status="open")
-        pending_confs = [c for c in phase3_db.list_confirmations(status="pending") if c["case_id"] == cid]
+        pending_confs = [c for c in phase3_engine.list_confirmations(status="pending") if c["case_id"] == cid]
         events = phase3_db.list_events(case_id=cid)
         return {
             "case": row,
@@ -913,8 +913,8 @@ def create_phase3_app(db=None):
             "safety_boundary": SAFETY_BOUNDARY_NOTE,
             **_case_bundle(row),
             "alerts": phase3_engine.list_alerts(case_id=case_id),
-            "confirmations": [c for c in phase3_db.list_confirmations() if c["case_id"] == case_id],
-            "unmapped_events": [u for u in phase3_db.list_unmapped_events() if u["case_id"] == case_id],
+            "confirmations": [c for c in phase3_engine.list_confirmations() if c["case_id"] == case_id],
+            "unmapped_events": [u for u in phase3_engine.list_unmapped_events() if u["case_id"] == case_id],
             "audit": phase3_db.get_audit_log(case_id=case_id),
         }
 
