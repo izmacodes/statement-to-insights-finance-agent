@@ -22,7 +22,7 @@ def test_list_scenarios_and_read_only_routes() -> None:
     ]
 
     for route in app.routes:
-        if isinstance(route, APIRoute):
+        if isinstance(route, APIRoute) and not route.path.startswith("/api/v3/"):
             assert route.methods <= {"GET", "HEAD"}
 
 

@@ -1,565 +1,501 @@
 import { MotionConfig } from 'framer-motion';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { fetchJourney, fetchScenarios, streamScenarioEvents } from './api';
-import { StatusIcon } from './components/StatusIcon';
-import type { JourneyViewModel } from './parser';
-import { AlertPanel } from './screens/AlertPanel';
 import {
-  ConfirmationQueue,
-  type ObservedConflictDetails,
-} from './screens/ConfirmationQueue';
-import { JourneyView } from './screens/JourneyView';
-import { Timeline, type TimelineEntry } from './screens/Timeline';
+  fetchAuthMe,
+  fetchCases,
+  logout,
+  streamPhase3Updates,
+  UnauthorizedError,
+} from './phase3Api';
+import { getRoleLabel } from './phase3Format';
+import type { AuthUser, CaseSummaryPayload, LoginResponse } from './phase3Types';
+import { CaseMonitorView } from './screens/CaseMonitorView';
+import { LoginScreen } from './screens/LoginScreen';
+import { Phase2ScenarioSandbox } from './screens/Phase2ScenarioSandbox';
+import { Phase3Dashboard } from './screens/Phase3Dashboard';
+import {
+  Phase3AlertCentre,
+  Phase3AuditView,
+  Phase3ConfirmationCentre,
+  Phase3ConnectionsView,
+  Phase3TimelineView,
+} from './screens/Phase3OpsScreens';
 
-type ActiveTab = 'overview' | 'journey' | 'alerts' | 'confirmations' | 'timeline';
-type PlaybackState = 'idle' | 'playing' | 'paused' | 'completed' | 'error';
+type NavTab =
+  | 'dashboard'
+  | 'case_detail'
+  | 'alerts'
+  | 'confirmations'
+  | 'timeline'
+  | 'connections'
+  | 'audit'
+  | 'scenarios';
 
-const DEFAULT_SOURCE_HINT: Record<string, string> = {
-  compatibility_testing: 'lab_analyser',
-  theatre_booking: 'theatre_schedule',
-  transport: 'courier_gps',
-  hospital_arrival: 'hospital_records',
-  surgery: 'theatre_schedule',
-};
+const TOKEN_STORAGE_KEY = 'miniz_phase3_token';
 
-function deriveTimelineAndConflicts(frames: JourneyViewModel[]): {
-  entries: TimelineEntry[];
-  conflicts: Record<string, ObservedConflictDetails>;
-} {
-  const entries: TimelineEntry[] = [];
-  const stepTimestamps: Record<string, Array<{ source: string; timestamp: string }>> = {};
-  const conflicts: Record<string, ObservedConflictDetails> = {};
-
-  for (let i = 0; i < frames.length; i += 1) {
-    const curr = frames[i];
-    const prev = i > 0 ? frames[i - 1] : null;
-    const prevUnmapped = prev?.unmapped_event_count ?? 0;
-    const isUnmapped = curr.unmapped_event_count > prevUnmapped;
-
-    let source = 'system';
-    let eventType = 'state_update';
-
-    if (isUnmapped) {
-      source = 'unmapped_source';
-      eventType = 'unmapped_event_retained';
-    } else {
-      for (const step of curr.steps) {
-        const prevStep = prev?.steps.find((s) => s.step_id === step.step_id);
-        const changedStatus = !prevStep || prevStep.status !== step.status;
-        const changedStart = prevStep?.started_at !== step.started_at && step.started_at !== null;
-        const changedComp =
-          prevStep?.completed_at !== step.completed_at && step.completed_at !== null;
-
-        if (!changedStatus && !changedStart && !changedComp) {
-          continue;
-        }
-
-        if (step.status === 'conflict') {
-          const r3 = curr.alerts.find(
-            (a) => a.rule_id === 'R3_CONFLICT' && a.affected_steps.includes(step.step_id)
-          );
-          const srcMatch = r3?.message.match(/from\s+([^\s]+)\s+and\s+([^\s(]+)/i);
-          const gapMatch = r3?.message.match(/\(gap\s+([^>\s)]+)/i);
-          const s1 = srcMatch?.[1] ?? DEFAULT_SOURCE_HINT[step.step_id] ?? 'source_1';
-          const s2 = srcMatch?.[2] ?? 'hospital_records';
-          source = s2;
-          eventType = `${step.step_id}: conflict`;
-
-          const existing = stepTimestamps[step.step_id] ?? [];
-          if (existing.length === 0) {
-            existing.push({ source: s1, timestamp: prevStep?.completed_at ?? curr.as_of });
-          } else {
-            existing[0] = { source: s1, timestamp: existing[0].timestamp };
-          }
-          existing.push({ source: s2, timestamp: curr.as_of });
-          stepTimestamps[step.step_id] = existing;
-
-          conflicts[step.step_id] = {
-            sources: [s1, s2],
-            timestamps: existing.slice(0, 2),
-            gapLabel: gapMatch?.[1] ?? 'Conflict detected',
-          };
-          break;
-        }
-
-        if (step.status === 'completed' && (changedStatus || changedComp)) {
-          source = DEFAULT_SOURCE_HINT[step.step_id] ?? 'adapter';
-          eventType = `${step.step_id}: completed`;
-          stepTimestamps[step.step_id] = [
-            { source, timestamp: step.completed_at ?? curr.as_of },
-          ];
-          break;
-        }
-
-        if (step.status === 'in_progress' && (changedStatus || changedStart)) {
-          source = DEFAULT_SOURCE_HINT[step.step_id] ?? 'adapter';
-          eventType = `${step.step_id}: started`;
-          break;
-        }
-      }
-    }
-
-    entries.push({
-      event_index: curr.event_index ?? i + 1,
-      event_id: curr.event_id ?? `FRAME-${i + 1}`,
-      occurred_at: curr.as_of,
-      source,
-      event_type: eventType,
-      unmapped: isUnmapped,
-      unmapped_event_count: curr.unmapped_event_count,
-    });
+function parseRouteFromLocation(): { tab: NavTab; caseId: string | null; attemptedProtected: boolean } {
+  const path = window.location.pathname.replace(/\/+$/, '') || '/';
+  if (path === '/' || path === '/login') {
+    return { tab: 'dashboard', caseId: null, attemptedProtected: false };
   }
+  if (path === '/dashboard') {
+    return { tab: 'dashboard', caseId: null, attemptedProtected: true };
+  }
+  if (path.startsWith('/cases/')) {
+    const cid = decodeURIComponent(path.slice('/cases/'.length));
+    return { tab: 'case_detail', caseId: cid || null, attemptedProtected: true };
+  }
+  if (path === '/alerts') return { tab: 'alerts', caseId: null, attemptedProtected: true };
+  if (path === '/confirmations') return { tab: 'confirmations', caseId: null, attemptedProtected: true };
+  if (path === '/timeline') return { tab: 'timeline', caseId: null, attemptedProtected: true };
+  if (path === '/connections') return { tab: 'connections', caseId: null, attemptedProtected: true };
+  if (path === '/audit') return { tab: 'audit', caseId: null, attemptedProtected: true };
+  if (path === '/scenarios') return { tab: 'scenarios', caseId: null, attemptedProtected: true };
+  return { tab: 'dashboard', caseId: null, attemptedProtected: true };
+}
 
-  return { entries, conflicts };
+function buildPathForState(tab: NavTab, caseId: string | null): string {
+  switch (tab) {
+    case 'case_detail':
+      return caseId ? `/cases/${encodeURIComponent(caseId)}` : '/dashboard';
+    case 'alerts':
+      return '/alerts';
+    case 'confirmations':
+      return '/confirmations';
+    case 'timeline':
+      return '/timeline';
+    case 'connections':
+      return '/connections';
+    case 'audit':
+      return '/audit';
+    case 'scenarios':
+      return '/scenarios';
+    default:
+      return '/dashboard';
+  }
 }
 
 export function App() {
-  const [scenarios, setScenarios] = useState<string[]>([]);
-  const [selectedScenario, setSelectedScenario] = useState<string>('');
-  const [activeTab, setActiveTab] = useState<ActiveTab>('overview');
+  const initialRoute = useMemo(() => parseRouteFromLocation(), []);
 
-  const [initialJourney, setInitialJourney] = useState<JourneyViewModel | null>(null);
-  const [bufferedFrames, setBufferedFrames] = useState<JourneyViewModel[]>([]);
-  const [playbackCursor, setPlaybackCursor] = useState<number>(-1);
-  const [playbackState, setPlaybackState] = useState<PlaybackState>('idle');
-  const [streamDone, setStreamDone] = useState<boolean>(false);
+  const [token, setToken] = useState<string | null>(() => {
+    try {
+      return window.sessionStorage.getItem(TOKEN_STORAGE_KEY);
+    } catch {
+      return null;
+    }
+  });
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const [authChecking, setAuthChecking] = useState<boolean>(Boolean(token));
+  const [blockedNotice, setBlockedNotice] = useState<string | null>(
+    !token && initialRoute.attemptedProtected
+      ? `Access to '${window.location.pathname}' requires an authorized hospital login.`
+      : null
+  );
 
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [streamError, setStreamError] = useState<string | null>(null);
-  const [isLoadingInitial, setIsLoadingInitial] = useState<boolean>(true);
-  const [locallyConfirmedSteps, setLocallyConfirmedSteps] = useState<Record<string, string>>({});
+  const [activeTab, setActiveTab] = useState<NavTab>(initialRoute.tab);
+  const [selectedCaseId, setSelectedCaseId] = useState<string | null>(initialRoute.caseId);
+
+  const [cases, setCases] = useState<CaseSummaryPayload[]>([]);
+  const [casesError, setCasesError] = useState<string | null>(null);
+  const [streamConnected, setStreamConnected] = useState<boolean>(false);
+  const [lastHeartbeatAt, setLastHeartbeatAt] = useState<string | null>(null);
+  const [refreshTick, setRefreshTick] = useState<number>(0);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   const streamAbortRef = useRef<AbortController | null>(null);
 
-  const stopStream = useCallback(() => {
+  const navigate = useCallback((tab: NavTab, caseId: string | null = null) => {
+    setActiveTab(tab);
+    setSelectedCaseId(caseId);
+    const nextPath = buildPathForState(tab, caseId);
+    if (window.location.pathname !== nextPath) {
+      window.history.pushState({ tab, caseId }, '', nextPath);
+    }
+  }, []);
+
+  useEffect(() => {
+    const onPop = () => {
+      const parsed = parseRouteFromLocation();
+      if (!token && parsed.attemptedProtected) {
+        setBlockedNotice(`Access to '${window.location.pathname}' requires login.`);
+        window.history.replaceState({}, '', '/');
+        return;
+      }
+      setActiveTab(parsed.tab);
+      setSelectedCaseId(parsed.caseId);
+    };
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, [token]);
+
+  // 1-second monotonic UI ticker for live countdown display
+  useEffect(() => {
+    if (!user) return;
+    const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [user]);
+
+  const handleForceLogout = useCallback((notice?: string) => {
     if (streamAbortRef.current) {
       streamAbortRef.current.abort();
       streamAbortRef.current = null;
     }
+    try {
+      window.sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+    } catch {
+      // ignore storage errors
+    }
+    setToken(null);
+    setUser(null);
+    setCases([]);
+    setStreamConnected(false);
+    setBlockedNotice(notice ?? null);
+    if (window.location.pathname !== '/') {
+      window.history.replaceState({}, '', '/');
+    }
   }, []);
 
-  const loadScenarioInitial = useCallback(
-    async (scenario: string) => {
-      stopStream();
-      setIsLoadingInitial(true);
-      setLoadError(null);
-      setStreamError(null);
-      setBufferedFrames([]);
-      setPlaybackCursor(-1);
-      setPlaybackState('idle');
-      setStreamDone(false);
-      setLocallyConfirmedSteps({});
-
-      const controller = new AbortController();
-      streamAbortRef.current = controller;
-
-      try {
-        const snapshot = await fetchJourney(scenario, controller.signal);
-        setInitialJourney(snapshot);
-      } catch (err) {
-        if ((err as Error).name !== 'AbortError') {
-          setInitialJourney(null);
-          setLoadError((err as Error).message);
-        }
-      } finally {
-        setIsLoadingInitial(false);
+  // Validate stored token on mount
+  useEffect(() => {
+    if (!token) {
+      setAuthChecking(false);
+      if (window.location.pathname !== '/' && window.location.pathname !== '/login') {
+        window.history.replaceState({}, '', '/');
       }
-    },
-    [stopStream]
-  );
-
-  // Load scenario list on mount
-  useEffect(() => {
-    const controller = new AbortController();
-    fetchScenarios(controller.signal)
-      .then((list) => {
-        setScenarios(list);
-        const params = new URLSearchParams(window.location.search);
-        const requested = params.get('scenario');
-        const initial = requested && list.includes(requested) ? requested : list[0];
-        setSelectedScenario(initial);
+      return;
+    }
+    setAuthChecking(true);
+    fetchAuthMe(token)
+      .then((res) => {
+        setUser(res.user);
+        setBlockedNotice(null);
       })
-      .catch((err) => {
-        if ((err as Error).name !== 'AbortError') {
-          setLoadError((err as Error).message);
-          setIsLoadingInitial(false);
-        }
-      });
+      .catch(() => {
+        handleForceLogout('Your session expired or is invalid. Please sign in again.');
+      })
+      .finally(() => setAuthChecking(false));
+  }, [token, handleForceLogout]);
 
-    return () => controller.abort();
-  }, []);
+  const refreshCases = useCallback(async () => {
+    if (!token) return;
+    try {
+      const res = await fetchCases(token);
+      setCases(res.cases);
+      setCasesError(null);
+      setRefreshTick((t) => t + 1);
+    } catch (err) {
+      if (err instanceof UnauthorizedError) {
+        handleForceLogout('Session expired. Please sign in again.');
+      } else {
+        setCasesError((err as Error).message);
+      }
+    }
+  }, [token, handleForceLogout]);
 
-  // Load /journey/{scenario} whenever selectedScenario changes
+  // Load initial cases and connect live Phase 3 SSE stream once authenticated
   useEffect(() => {
-    if (!selectedScenario) return;
-    void loadScenarioInitial(selectedScenario);
-    return () => stopStream();
-  }, [selectedScenario, loadScenarioInitial, stopStream]);
+    if (!token || !user) return;
+    void refreshCases();
 
-  // Advance playback frame timer while playing
-  useEffect(() => {
-    if (playbackState !== 'playing') return;
+    let cancelled = false;
+    let retryTimer: number | null = null;
 
-    const timer = window.setInterval(() => {
-      setPlaybackCursor((prev) => {
-        const next = prev + 1;
-        if (next < bufferedFrames.length) {
-          return next;
-        }
-        return prev;
-      });
-    }, 260);
+    const connectStream = () => {
+      if (cancelled) return;
+      if (streamAbortRef.current) streamAbortRef.current.abort();
+      const ctrl = new AbortController();
+      streamAbortRef.current = ctrl;
 
-    return () => window.clearInterval(timer);
-  }, [playbackState, bufferedFrames.length]);
-
-  const startStreamAndPlay = useCallback(
-    async (mode: 'play' | 'step') => {
-      if (!selectedScenario) return;
-      setStreamError(null);
-
-      // If frames already buffered, control cursor directly
-      if (bufferedFrames.length > 0) {
-        if (mode === 'step') {
-          setPlaybackState('paused');
-          setPlaybackCursor((prev) => {
-            const next = prev + 1;
-            return next < bufferedFrames.length ? next : prev;
-          });
+      streamPhase3Updates(
+        token,
+        (heartbeat) => {
+          if (cancelled) return;
+          setStreamConnected(true);
+          setLastHeartbeatAt(heartbeat.server_time_utc);
+          setCases(heartbeat.cases);
+          setCasesError(null);
+        },
+        ctrl.signal
+      ).catch((err) => {
+        if (cancelled || (err as Error).name === 'AbortError') return;
+        setStreamConnected(false);
+        if (err instanceof UnauthorizedError) {
+          handleForceLogout('Session expired. Please sign in again.');
           return;
         }
-        setPlaybackCursor((prev) => (prev >= bufferedFrames.length - 1 ? 0 : Math.max(0, prev)));
-        setPlaybackState('playing');
-        return;
-      }
+        retryTimer = window.setTimeout(connectStream, 3500);
+      });
+    };
 
-      stopStream();
-      const controller = new AbortController();
-      streamAbortRef.current = controller;
+    connectStream();
 
-      setBufferedFrames([]);
-      setPlaybackCursor(-1);
-      setStreamDone(false);
-      setPlaybackState(mode === 'play' ? 'playing' : 'paused');
+    return () => {
+      cancelled = true;
+      if (retryTimer !== null) window.clearTimeout(retryTimer);
+      if (streamAbortRef.current) streamAbortRef.current.abort();
+    };
+  }, [token, user, refreshCases, handleForceLogout]);
 
-      try {
-        const frames: JourneyViewModel[] = [];
-        await streamScenarioEvents(
-          selectedScenario,
-          (snapshot) => {
-            frames.push(snapshot);
-            setBufferedFrames([...frames]);
-            if (frames.length === 1) {
-              setPlaybackCursor(0);
-            }
-          },
-          controller.signal
-        );
-        setStreamDone(true);
-      } catch (err) {
-        if ((err as Error).name !== 'AbortError') {
-          setStreamError((err as Error).message);
-          setPlaybackState('error');
-        }
-      } finally {
-        if (streamAbortRef.current === controller) {
-          streamAbortRef.current = null;
-        }
-      }
-    },
-    [selectedScenario, bufferedFrames.length, stopStream]
-  );
-
-  const handlePause = useCallback(() => {
-    setPlaybackState('paused');
-  }, []);
-
-  const handleReset = useCallback(() => {
-    if (!selectedScenario) return;
-    void loadScenarioInitial(selectedScenario);
-  }, [selectedScenario, loadScenarioInitial]);
-
-  const handleConfirmLocal = useCallback((stepId: string) => {
-    const stamp = new Date().toISOString();
-    setLocallyConfirmedSteps((prev) => ({
-      ...prev,
-      [stepId]: stamp,
-    }));
-  }, []);
-
-  // Mark playback completed when cursor reaches final frame after stream finished
-  useEffect(() => {
-    if (
-      playbackState === 'playing' &&
-      streamDone &&
-      bufferedFrames.length > 0 &&
-      playbackCursor >= bufferedFrames.length - 1
-    ) {
-      setPlaybackState('completed');
+  const handleLoginSuccess = (session: LoginResponse) => {
+    try {
+      window.sessionStorage.setItem(TOKEN_STORAGE_KEY, session.token);
+    } catch {
+      // ignore storage errors
     }
-  }, [playbackState, streamDone, bufferedFrames.length, playbackCursor]);
+    setToken(session.token);
+    setUser(session.user);
+    setBlockedNotice(null);
+    // Role-based landing destination
+    if (session.user.role === 'reviewer') {
+      navigate('confirmations', null);
+    } else {
+      navigate('dashboard', null);
+    }
+  };
 
-  const currentJourney =
-    playbackCursor >= 0 && playbackCursor < bufferedFrames.length
-      ? bufferedFrames[playbackCursor]
-      : initialJourney;
+  const handleLogoutClick = async () => {
+    if (token) {
+      try {
+        await logout(token);
+      } catch {
+        // still clear client session
+      }
+    }
+    handleForceLogout(null);
+  };
 
-  const visibleFrames = useMemo(
-    () => (playbackCursor >= 0 ? bufferedFrames.slice(0, playbackCursor + 1) : []),
-    [bufferedFrames, playbackCursor]
+  const totalAlerts = useMemo(
+    () => cases.reduce((acc, c) => acc + c.active_alerts_count, 0),
+    [cases]
+  );
+  const totalConfirmations = useMemo(
+    () => cases.reduce((acc, c) => acc + c.pending_confirmations_count, 0),
+    [cases]
   );
 
-  const { entries: timelineEntries, conflicts: observedConflicts } = useMemo(
-    () => deriveTimelineAndConflicts(visibleFrames),
-    [visibleFrames]
-  );
+  if (authChecking) {
+    return (
+      <div className="app-shell">
+        <div className="screen-panel">
+          <div className="empty-state">Verifying hospital staff session...</div>
+        </div>
+      </div>
+    );
+  }
 
-  const activeConflictCount = currentJourney
-    ? currentJourney.steps.filter(
-        (s) => s.status === 'conflict' && !locallyConfirmedSteps[s.step_id]
-      ).length
-    : 0;
-
-  const criticalAlertCount = currentJourney
-    ? currentJourney.alerts.filter((a) => a.severity === 'critical').length
-    : 0;
+  if (!token || !user) {
+    return (
+      <MotionConfig reducedMotion="user">
+        <div className="app-shell">
+          <LoginScreen blockedNotice={blockedNotice} onLoginSuccess={handleLoginSuccess} />
+          <footer className="global-footer" data-testid="global-footer">
+            Synthetic data, decision support only · MINIZ never allocates organs, determines
+            compatibility, authorizes surgery, or overrides clinicians and statutory authorities
+          </footer>
+        </div>
+      </MotionConfig>
+    );
+  }
 
   return (
     <MotionConfig reducedMotion="user">
       <div className="app-shell">
         <header className="top-bar">
           <div className="brand-block">
-            <span className="brand-eyebrow">Decision Support Prototype · Synthetic Data</span>
-            <h1 className="brand-title">Organ Transplant Step Timing Monitor</h1>
+            <span className="brand-eyebrow">
+              MINIZ Hospital Transplant Operations · Phase 3 Decision Support
+            </span>
+            <h1 className="brand-title">Centralized Transplant Workflow Monitor</h1>
           </div>
 
           <div className="controls-row">
-            <div className="scenario-select-wrap">
-              <label htmlFor="scenario-select" className="control-label">
-                Scenario
-              </label>
-              <select
-                id="scenario-select"
-                data-testid="scenario-select"
-                className="scenario-select"
-                value={selectedScenario}
-                onChange={(e) => setSelectedScenario(e.target.value)}
-                disabled={scenarios.length === 0}
-              >
-                {scenarios.map((name) => (
-                  <option key={name} value={name}>
-                    {name}
-                  </option>
-                ))}
-              </select>
+            <div className="user-pill" data-testid="logged-in-user">
+              <span className="user-pill-name">{user.full_name}</span>
+              <span className="user-pill-role">
+                {getRoleLabel(user.role)} · {user.department}
+              </span>
             </div>
-
-            <div className="playback-group" role="group" aria-label="Scenario playback controls">
-              <button
-                type="button"
-                className="btn btn-primary"
-                data-testid="play-btn"
-                onClick={() => void startStreamAndPlay('play')}
-                disabled={!selectedScenario || playbackState === 'playing'}
-              >
-                Play
-              </button>
-              <button
-                type="button"
-                className="btn"
-                data-testid="pause-btn"
-                onClick={handlePause}
-                disabled={playbackState !== 'playing'}
-              >
-                Pause
-              </button>
-              <button
-                type="button"
-                className="btn"
-                data-testid="step-btn"
-                onClick={() => void startStreamAndPlay('step')}
-                disabled={!selectedScenario}
-              >
-                Step forward
-              </button>
-              <button
-                type="button"
-                className="btn"
-                data-testid="reset-btn"
-                onClick={handleReset}
-                disabled={!selectedScenario}
-              >
-                Reset
-              </button>
-            </div>
+            <span
+              className={`conn-badge ${streamConnected ? 'conn-badge-live' : 'conn-badge-simulated'}`}
+              data-testid="stream-health-pill"
+            >
+              {streamConnected ? 'STREAM LIVE' : 'SYNCING'}
+            </span>
+            <button
+              type="button"
+              className="btn"
+              data-testid="logout-btn"
+              onClick={() => void handleLogoutClick()}
+            >
+              Sign Out
+            </button>
           </div>
         </header>
 
-        <nav className="nav-tabs" aria-label="Dashboard screens">
+        <nav className="nav-tabs" aria-label="MINIZ Hospital Operations Navigation">
           <button
             type="button"
-            className={`nav-tab ${activeTab === 'overview' ? 'active' : ''}`}
-            data-testid="tab-overview"
-            onClick={() => setActiveTab('overview')}
+            className={`nav-tab ${activeTab === 'dashboard' || activeTab === 'case_detail' ? 'active' : ''}`}
+            data-testid="nav-dashboard"
+            onClick={() => navigate('dashboard')}
           >
-            Overview (Journey &amp; Alerts)
-          </button>
-          <button
-            type="button"
-            className={`nav-tab ${activeTab === 'journey' ? 'active' : ''}`}
-            data-testid="tab-journey"
-            onClick={() => setActiveTab('journey')}
-          >
-            Journey View
+            Dashboard
+            <span className="tab-count">{cases.length}</span>
           </button>
           <button
             type="button"
             className={`nav-tab ${activeTab === 'alerts' ? 'active' : ''}`}
-            data-testid="tab-alerts"
-            onClick={() => setActiveTab('alerts')}
+            data-testid="nav-alerts"
+            onClick={() => navigate('alerts')}
           >
-            Alert Panel
-            <span className={`tab-count ${criticalAlertCount > 0 ? 'critical' : ''}`}>
-              {currentJourney?.alerts.length ?? 0}
-            </span>
+            Alert Centre
+            <span className={`tab-count ${totalAlerts > 0 ? 'critical' : ''}`}>{totalAlerts}</span>
           </button>
           <button
             type="button"
             className={`nav-tab ${activeTab === 'confirmations' ? 'active' : ''}`}
-            data-testid="tab-confirmations"
-            onClick={() => setActiveTab('confirmations')}
+            data-testid="nav-confirmations"
+            onClick={() => navigate('confirmations')}
           >
-            Confirmation Queue
-            <span className={`tab-count ${activeConflictCount > 0 ? 'conflict' : ''}`}>
-              {activeConflictCount}
+            Confirmations &amp; Unmapped
+            <span className={`tab-count ${totalConfirmations > 0 ? 'conflict' : ''}`}>
+              {totalConfirmations}
             </span>
           </button>
           <button
             type="button"
             className={`nav-tab ${activeTab === 'timeline' ? 'active' : ''}`}
-            data-testid="tab-timeline"
-            onClick={() => setActiveTab('timeline')}
+            data-testid="nav-timeline"
+            onClick={() => navigate('timeline')}
           >
-            Timeline
-            <span className="tab-count">{timelineEntries.length}</span>
+            Event Timeline
+          </button>
+          <button
+            type="button"
+            className={`nav-tab ${activeTab === 'connections' ? 'active' : ''}`}
+            data-testid="nav-connections"
+            onClick={() => navigate('connections')}
+          >
+            Connections &amp; Specs
+          </button>
+          <button
+            type="button"
+            className={`nav-tab ${activeTab === 'audit' ? 'active' : ''}`}
+            data-testid="nav-audit"
+            onClick={() => navigate('audit')}
+          >
+            Audit History
+          </button>
+          <button
+            type="button"
+            className={`nav-tab ${activeTab === 'scenarios' ? 'active' : ''}`}
+            data-testid="nav-scenarios"
+            onClick={() => navigate('scenarios')}
+          >
+            Scenario Replay
           </button>
         </nav>
 
-        {(loadError || streamError) && (
-          <div className="error-banner" role="alert" data-testid="stream-error-banner">
+        {casesError && (
+          <div className="error-banner" role="alert">
             <div>
-              <strong>{loadError ? 'API Load Error:' : 'Stream Error:'}</strong>{' '}
-              <span>{loadError ?? streamError}</span>
+              <strong>API Error:</strong> <span>{casesError}</span>
             </div>
-            <button
-              type="button"
-              className="btn btn-danger"
-              data-testid="retry-btn"
-              onClick={() => {
-                if (loadError && selectedScenario) {
-                  void loadScenarioInitial(selectedScenario);
-                } else {
-                  void startStreamAndPlay('play');
-                }
-              }}
-            >
-              <StatusIcon name="breach" />
-              <span>Retry</span>
+            <button type="button" className="btn btn-danger" onClick={() => void refreshCases()}>
+              Retry
             </button>
           </div>
         )}
 
-        {currentJourney && (
-          <section className="live-strip" aria-label="Live timing metrics">
-            <div className="metric-card">
-              <span className="metric-label">Time Remaining</span>
-              <span className="metric-value display-number" data-testid="metric-time-remaining">
-                {currentJourney.time_remaining_hours.toFixed(2)}h
-              </span>
-              <span className="metric-sub">
-                Hard limit: {currentJourney.organ.hard_limit_hours.toFixed(1)}h
-              </span>
-            </div>
-
-            <div className="metric-card">
-              <span className="metric-label">Projected Finish vs Limit</span>
-              <span className="metric-value display-number" data-testid="metric-projected-finish">
-                {currentJourney.projected_finish_hours.toFixed(2)}h /{' '}
-                {currentJourney.organ.hard_limit_hours.toFixed(1)}h
-              </span>
-              <span className="metric-sub">
-                Remaining work: {currentJourney.remaining_work_hours.toFixed(2)}h
-              </span>
-            </div>
-
-            <div className="metric-card">
-              <span className="metric-label">Playback Status</span>
-              <span className="metric-value display-number" data-testid="playback-state">
-                {playbackState}
-              </span>
-              <span className="metric-sub">
-                {playbackCursor >= 0
-                  ? `Frame ${playbackCursor + 1} of ${bufferedFrames.length}`
-                  : 'Initial scenario snapshot'}
-              </span>
-            </div>
-
-            <div className="metric-card">
-              <span className="metric-label">Active Alerts / Conflicts</span>
-              <span className="metric-value display-number">
-                {currentJourney.alerts.length} / {activeConflictCount}
-              </span>
-              <span className="metric-sub">
-                Unmapped events: {currentJourney.unmapped_event_count}
-              </span>
-            </div>
-          </section>
-        )}
-
         <main className="main-workspace">
-          {isLoadingInitial && !currentJourney ? (
-            <div className="screen-panel">
-              <div className="empty-state">Loading scenario from read-only API...</div>
-            </div>
-          ) : !currentJourney ? (
-            <div className="screen-panel">
-              <div className="empty-state">
-                No journey snapshot available. Check backend connection and retry.
-              </div>
-            </div>
-          ) : activeTab === 'overview' ? (
-            <div className="overview-grid">
-              <JourneyView
-                journey={currentJourney}
-                locallyConfirmedSteps={locallyConfirmedSteps}
-              />
-              <AlertPanel alerts={currentJourney.alerts} />
-            </div>
-          ) : activeTab === 'journey' ? (
-            <JourneyView
-              journey={currentJourney}
-              locallyConfirmedSteps={locallyConfirmedSteps}
-            />
-          ) : activeTab === 'alerts' ? (
-            <AlertPanel alerts={currentJourney.alerts} />
-          ) : activeTab === 'confirmations' ? (
-            <ConfirmationQueue
-              journey={currentJourney}
-              observedConflicts={observedConflicts}
-              locallyConfirmedSteps={locallyConfirmedSteps}
-              onConfirmLocal={handleConfirmLocal}
-            />
-          ) : (
-            <Timeline
-              entries={timelineEntries}
-              unmappedCount={currentJourney.unmapped_event_count}
+          {activeTab === 'dashboard' && (
+            <Phase3Dashboard
+              token={token}
+              user={user}
+              cases={cases}
+              nowMs={nowMs}
+              lastHeartbeatAt={lastHeartbeatAt}
+              streamConnected={streamConnected}
+              onSelectCase={(cid) => navigate('case_detail', cid)}
+              onCaseCreated={refreshCases}
+              onNavigateTab={(t) => navigate(t)}
             />
           )}
+
+          {activeTab === 'case_detail' && selectedCaseId && (
+            <CaseMonitorView
+              token={token}
+              user={user}
+              caseId={selectedCaseId}
+              nowMs={nowMs}
+              refreshTick={refreshTick}
+              onBack={() => navigate('dashboard')}
+              onDataMutated={refreshCases}
+            />
+          )}
+
+          {activeTab === 'alerts' && (
+            <Phase3AlertCentre
+              token={token}
+              user={user}
+              cases={cases}
+              refreshTick={refreshTick}
+              onDataMutated={refreshCases}
+              onOpenCase={(cid) => navigate('case_detail', cid)}
+            />
+          )}
+
+          {activeTab === 'confirmations' && (
+            <Phase3ConfirmationCentre
+              token={token}
+              user={user}
+              cases={cases}
+              refreshTick={refreshTick}
+              onDataMutated={refreshCases}
+              onOpenCase={(cid) => navigate('case_detail', cid)}
+            />
+          )}
+
+          {activeTab === 'timeline' && (
+            <Phase3TimelineView
+              token={token}
+              user={user}
+              cases={cases}
+              refreshTick={refreshTick}
+              onDataMutated={refreshCases}
+              onOpenCase={(cid) => navigate('case_detail', cid)}
+            />
+          )}
+
+          {activeTab === 'connections' && (
+            <Phase3ConnectionsView
+              token={token}
+              user={user}
+              cases={cases}
+              refreshTick={refreshTick}
+              onDataMutated={refreshCases}
+              onOpenCase={(cid) => navigate('case_detail', cid)}
+            />
+          )}
+
+          {activeTab === 'audit' && (
+            <Phase3AuditView
+              token={token}
+              user={user}
+              cases={cases}
+              refreshTick={refreshTick}
+              onDataMutated={refreshCases}
+              onOpenCase={(cid) => navigate('case_detail', cid)}
+            />
+          )}
+
+          {activeTab === 'scenarios' && <Phase2ScenarioSandbox />}
         </main>
 
         <footer className="global-footer" data-testid="global-footer">
-          Synthetic data, decision support only · Does not allocate organs, predict outcomes, or
-          act on hospital systems
+          Synthetic data, decision support only · MINIZ never allocates organs, determines
+          compatibility, authorizes surgery, or overrides clinicians and statutory authorities
         </footer>
       </div>
     </MotionConfig>

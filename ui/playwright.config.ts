@@ -13,7 +13,10 @@ export default defineConfig({
   projects: [
     {
       name: 'chromium',
-      use: { ...devices['Desktop Chrome'] },
+      use: {
+        ...devices['Desktop Chrome'],
+        channel: 'chrome',
+      },
     },
   ],
   webServer: [
@@ -26,7 +29,8 @@ export default defineConfig({
       timeout: 30000,
     },
     {
-      command: 'npm run dev',
+      command:
+        'arch -arm64 node ./node_modules/.bin/vite --host localhost --port 5173 --strictPort',
       url: 'http://localhost:5173',
       reuseExistingServer: true,
       timeout: 30000,

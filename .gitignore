@@ -6,3 +6,4 @@ ui/node_modules/
 ui/dist/
 ui/test-results/
 .DS_Store
+miniz_phase3.db*
