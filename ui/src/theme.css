@@ -711,7 +711,7 @@ body {
   }
 }
 
-/* ---------------- Phase 3 Hospital Operations Styles ---------------- */
+/* ---------------- Hospital Operations Styles ---------------- */
 
 .phase3-stack {
   display: flex;
@@ -1178,4 +1178,95 @@ body {
   .stage-strip {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+}
+
+
+/* === ViraFlow Interactive Light Clinical UI Polish === */
+:root {
+  --vf-bg: #f6f9fc;
+  --vf-surface: #ffffff;
+  --vf-surface-subtle: #f0f5fa;
+  --vf-border: #e2e8f0;
+  --vf-primary: #0f766e;
+  --vf-primary-hover: #0d5e58;
+  --vf-primary-soft: #ccfbf1;
+  --vf-accent: #0284c7;
+  --vf-text: #0f172a;
+  --vf-muted: #475569;
+  --vf-shadow-sm: 0 2px 8px rgba(15, 23, 42, 0.04);
+  --vf-shadow-md: 0 10px 30px rgba(15, 23, 42, 0.07);
+  --vf-shadow-lg: 0 20px 45px rgba(15, 118, 110, 0.12);
+}
+
+body {
+  background: radial-gradient(circle at 12% 8%, #e6f4f1 0%, #f6f9fc 42%, #eef4fa 100%) !important;
+  color: var(--vf-text) !important;
+  font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+@keyframes vfPulseRing {
+  0% { transform: scale(0.92); opacity: 0.75; }
+  70% { transform: scale(1.35); opacity: 0; }
+  100% { transform: scale(1.35); opacity: 0; }
+}
+
+@keyframes vfFloat {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-4px); }
+}
+
+.vf-live-dot {
+  position: relative;
+  display: inline-flex;
+  width: 10px;
+  height: 10px;
+  border-radius: 9999px;
+  background: #10b981;
+}
+
+.vf-live-dot::after {
+  content: "";
+  position: absolute;
+  inset: -3px;
+  border-radius: 9999px;
+  border: 2px solid #10b981;
+  animation: vfPulseRing 2s infinite ease-out;
+}
+
+.vf-card-interactive {
+  background: var(--vf-surface);
+  border: 1px solid var(--vf-border);
+  border-radius: 16px;
+  box-shadow: var(--vf-shadow-sm);
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+              box-shadow 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+              border-color 0.22s ease;
+}
+
+.vf-card-interactive:hover {
+  transform: translateY(-3px);
+  box-shadow: var(--vf-shadow-md);
+  border-color: #99f6e4;
+}
+
+.vf-btn-primary {
+  background: linear-gradient(135deg, #0f766e 0%, #0284c7 100%);
+  color: #ffffff;
+  border: none;
+  border-radius: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: 0 6px 18px rgba(15, 118, 110, 0.22);
+  transition: transform 0.18s ease, box-shadow 0.18s ease, filter 0.18s ease;
+}
+
+.vf-btn-primary:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0 10px 24px rgba(15, 118, 110, 0.3);
+  filter: brightness(1.04);
+}
+
+.vf-btn-primary:active:not(:disabled) {
+  transform: translateY(0px);
 }

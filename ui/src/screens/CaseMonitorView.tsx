@@ -28,7 +28,7 @@ interface CaseMonitorViewProps {
 }
 
 const SAMPLE_HL7_TEMPLATE = (organId: string, stamp: string) =>
-  `MSH|^~\\&|LIS|MINIZ-LAB|MINIZ|TRANSPLANT|${stamp}||ORU^R01|MSG-${Date.now()}|P|2.5\rPID|1||${organId}^^^MINIZ\rOBR|1||LAB-991|CROSSMATCH_FINAL^Crossmatch||${stamp}|${stamp}\rOBX|1|ST|XMATCH||NEGATIVE|||F`;
+  `MSH|^~\\&|LIS|ViraFlow-LAB|ViraFlow|TRANSPLANT|${stamp}||ORU^R01|MSG-${Date.now()}|P|2.5\rPID|1||${organId}^^^ViraFlow\rOBR|1||LAB-991|CROSSMATCH_FINAL^Crossmatch||${stamp}|${stamp}\rOBX|1|ST|XMATCH||NEGATIVE|||F`;
 
 export function CaseMonitorView({
   token,
@@ -432,7 +432,7 @@ export function CaseMonitorView({
             <div>
               <h3 className="screen-title">Pending Conflict Verifications ({pendingConfs.length})</h3>
               <p className="screen-subtitle">
-                MINIZ preserves both source records and never decides automatically.
+                ViraFlow preserves both source records and never decides automatically.
               </p>
             </div>
           </div>
@@ -672,7 +672,7 @@ export function CaseMonitorView({
               <div>
                 <h3 className="screen-title">HL7 / FHIR / GPS Adapter Ingestion</h3>
                 <p className="screen-subtitle">
-                  Test real adapter parsing into normalized MINIZ events.
+                  Test real adapter parsing into normalized ViraFlow events.
                 </p>
               </div>
             </div>

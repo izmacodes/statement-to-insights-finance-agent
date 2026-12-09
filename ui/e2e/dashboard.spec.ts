@@ -16,7 +16,7 @@ function rectsOverlap(a: RectBox, b: RectBox): boolean {
   return horiz && vert;
 }
 
-test.describe('MINIZ Phase 3 Hospital Operations E2E', () => {
+test.describe('ViraFlow Hospital Operations E2E', () => {
   test('blocks unauthenticated deep links, authenticates coordinator, monitors cases, resolves conflict, and logs out', async ({
     page,
   }) => {

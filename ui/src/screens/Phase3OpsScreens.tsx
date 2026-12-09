@@ -310,7 +310,7 @@ export function Phase3ConfirmationCentre({
             <h2 className="screen-title">Human Confirmation &amp; Conflict Queue</h2>
             <p className="screen-subtitle">
               Both conflicting source records are preserved verbatim. Authorized Coordinators and
-              Reviewers must inspect and record a reason; MINIZ never auto-resolves conflicts.
+              Reviewers must inspect and record a reason; ViraFlow never auto-resolves conflicts.
             </p>
           </div>
           <span className="tab-count conflict">{pendingConfs.length} pending</span>
@@ -542,7 +542,7 @@ export function Phase3TimelineView({
           <h2 className="screen-title">Chronological Operational Event Timeline</h2>
           <p className="screen-subtitle">
             Complete event trace showing source system, reporting department, actual event time,
-            MINIZ received time, and verification status.
+            ViraFlow received time, and verification status.
           </p>
         </div>
         <div className="controls-row">
@@ -607,7 +607,7 @@ export function Phase3TimelineView({
                 <th>Stage</th>
                 <th>Department / Source</th>
                 <th>Event Time (UTC)</th>
-                <th>MINIZ Received</th>
+                <th>ViraFlow Received</th>
                 <th>Verification / Origin</th>
               </tr>
             </thead>

@@ -73,7 +73,7 @@ export function Timeline({ entries, unmappedCount }: TimelineProps) {
       )}
 
       <footer className="screen-footer">
-        <span>Synthetic data, decision support only</span>
+        <span>Operational decision-support only</span>
         <span>Unmapped events retained in count: {unmappedCount}</span>
       </footer>
     </section>

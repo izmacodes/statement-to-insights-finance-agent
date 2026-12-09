@@ -163,7 +163,7 @@ export function ConfirmationQueue({
       )}
 
       <footer className="screen-footer">
-        <span>Synthetic data, decision support only</span>
+        <span>Operational decision-support only</span>
         <span>Demo only: not sent to backend</span>
       </footer>
     </section>

@@ -265,7 +265,7 @@ export function Phase2ScenarioSandbox() {
       <section className="screen-panel">
         <div className="screen-header">
           <div>
-            <h2 className="screen-title">Phase 2 Scenario Simulator (Read-Only Replay)</h2>
+            <h2 className="screen-title">Scenario Simulator (Read-Only Replay)</h2>
             <p className="screen-subtitle">
               Preserved deterministic scenario SSE replay for training &amp; regression testing.
             </p>

@@ -73,7 +73,7 @@ export function AlertPanel({ alerts }: AlertPanelProps) {
       )}
 
       <footer className="screen-footer">
-        <span>Synthetic data, decision support only</span>
+        <span>Operational decision-support only</span>
         <span>Numbers shown exactly as reported by backend</span>
       </footer>
     </section>

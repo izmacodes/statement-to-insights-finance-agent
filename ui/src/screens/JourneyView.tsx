@@ -258,7 +258,7 @@ export function JourneyView({ journey, locallyConfirmedSteps }: JourneyViewProps
       </div>
 
       <footer className="screen-footer">
-        <span>Synthetic data, decision support only</span>
+        <span>Operational decision-support only</span>
         <span>Read-only view · No hospital writes</span>
       </footer>
     </section>

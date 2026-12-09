@@ -22,7 +22,7 @@ export default defineConfig({
   webServer: [
     {
       command:
-        '/Users/afeefaizma/miniz/.venv/bin/uvicorn organ_timing.api:app --host 127.0.0.1 --port 8000',
+        '/Users/afeefaizma/viraflow/.venv/bin/uvicorn organ_timing.api:app --host 127.0.0.1 --port 8000',
       cwd: '..',
       url: 'http://127.0.0.1:8000/scenarios',
       reuseExistingServer: true,

@@ -31,7 +31,7 @@ type NavTab =
   | 'audit'
   | 'scenarios';
 
-const TOKEN_STORAGE_KEY = 'miniz_phase3_token';
+const TOKEN_STORAGE_KEY = 'viraflow_phase3_token';
 
 function parseRouteFromLocation(): { tab: NavTab; caseId: string | null; attemptedProtected: boolean } {
   const path = window.location.pathname.replace(/\/+$/, '') || '/';
@@ -193,7 +193,7 @@ export function App() {
     }
   }, [token, handleForceLogout]);
 
-  // Load initial cases and connect live Phase 3 SSE stream once authenticated
+  // Load initial cases and connect live SSE stream once authenticated
   useEffect(() => {
     if (!token || !user) return;
     void refreshCases();
@@ -290,7 +290,7 @@ export function App() {
         <div className="app-shell">
           <LoginScreen blockedNotice={blockedNotice} onLoginSuccess={handleLoginSuccess} />
           <footer className="global-footer" data-testid="global-footer">
-            Synthetic data, decision support only · MINIZ never allocates organs, determines
+            Operational decision-support only · This platform never allocates organs, determines
             compatibility, authorizes surgery, or overrides clinicians and statutory authorities
           </footer>
         </div>
@@ -304,7 +304,7 @@ export function App() {
         <header className="top-bar">
           <div className="brand-block">
             <span className="brand-eyebrow">
-              MINIZ Hospital Transplant Operations · Phase 3 Decision Support
+              ViraFlow · Hospital Transplant Operations & Viability Monitor
             </span>
             <h1 className="brand-title">Centralized Transplant Workflow Monitor</h1>
           </div>
@@ -333,7 +333,7 @@ export function App() {
           </div>
         </header>
 
-        <nav className="nav-tabs" aria-label="MINIZ Hospital Operations Navigation">
+        <nav className="nav-tabs" aria-label="ViraFlow Hospital Operations Navigation">
           <button
             type="button"
             className={`nav-tab ${activeTab === 'dashboard' || activeTab === 'case_detail' ? 'active' : ''}`}
@@ -494,7 +494,7 @@ export function App() {
         </main>
 
         <footer className="global-footer" data-testid="global-footer">
-          Synthetic data, decision support only · MINIZ never allocates organs, determines
+          Operational decision-support only · This platform never allocates organs, determines
           compatibility, authorizes surgery, or overrides clinicians and statutory authorities
         </footer>
       </div>

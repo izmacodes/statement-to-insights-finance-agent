@@ -218,7 +218,7 @@ export function Phase3Dashboard({
             <div className="form-grid-3">
               <div className="form-field">
                 <label className="control-label" htmlFor="new-case-id">
-                  MINIZ Case ID
+                  ViraFlow Case ID
                 </label>
                 <input
                   id="new-case-id"
