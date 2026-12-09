@@ -1,352 +1,277 @@
-import React, { useEffect, useState } from "react";
-import { motion } from "framer-motion";
-
-interface DemoAccount {
-  username: string;
-  password?: string;
-  role: "coordinator" | "clinical_staff" | "reviewer";
-  display_name: string;
-  title: string;
-  capabilities?: string[];
-}
+import { motion, useReducedMotion } from 'framer-motion';
+import React, { type FormEvent, useEffect, useState } from 'react';
+import { ClinicalIcon } from '../components/OpsPrimitives';
+import { fetchDemoAccounts, login } from '../phase3Api';
+import type { DemoAccount, LoginResponse, UserRole } from '../phase3Types';
 
 interface LoginScreenProps {
-  onLogin: (username: string, password: string) => Promise<void>;
-  error?: string | null;
-  loading?: boolean;
+  blockedNotice: string | null;
+  onLoginSuccess: (session: LoginResponse) => void;
 }
 
-const FALLBACK_ACCOUNTS: DemoAccount[] = [
-  {
-    username: "coord.arya",
-    password: "MinizCoord@2026",
-    role: "coordinator",
-    display_name: "Dr. Arya Menon",
-    title: "Transplant Coordinator · Full Control",
+const ROLE_DESCRIPTIONS: Record<UserRole, { badge: string; scope: string }> = {
+  coordinator: {
+    badge: 'Full Coordination',
+    scope: 'Create cases, ingest events, adjust timing limits, resolve conflicts & manage alerts.',
   },
-  {
-    username: "clin.rohan",
-    password: "MinizClin@2026",
-    role: "clinical_staff",
-    display_name: "Rohan Kulkarni, RN",
-    title: "Clinical Staff · Monitoring & Event Ingestion",
+  clinical_staff: {
+    badge: 'Bedside & Lab Ops',
+    scope: 'Monitor workflows, ingest telemetry, update connection feeds & acknowledge alerts.',
   },
-  {
-    username: "rev.meera",
-    password: "MinizRev@2026",
-    role: "reviewer",
-    display_name: "Dr. Meera Nair",
-    title: "Conflict & Quality Reviewer · Audit & Triage",
+  reviewer: {
+    badge: 'Governance & Audit',
+    scope: 'Inspect discrepancies, resolve conflicts, triage unmapped events & review audit logs.',
   },
-];
+};
 
-export const LoginScreen: React.FC<LoginScreenProps> = ({ onLogin, error, loading = false }) => {
-  const [accounts, setAccounts] = useState<DemoAccount[]>(FALLBACK_ACCOUNTS);
-  const [username, setUsername] = useState("coord.arya");
-  const [password, setPassword] = useState("MinizCoord@2026");
+export function LoginScreen({ blockedNotice, onLoginSuccess }: LoginScreenProps) {
+  const reducedMotion = Boolean(useReducedMotion());
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-  const [formError, setFormError] = useState<string | null>(null);
-  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [demoAccounts, setDemoAccounts] = useState<DemoAccount[]>([]);
 
   useEffect(() => {
     let active = true;
-    fetch("/api/v3/auth/demo-accounts")
-      .then((r) => (r.ok ? r.json() : null))
+    fetchDemoAccounts()
       .then((res) => {
-        if (active && Array.isArray(res?.accounts) && res.accounts.length > 0) {
-          setAccounts(res.accounts);
-        }
+        if (active) setDemoAccounts(res.accounts);
       })
       .catch(() => {
-        // Keep fallback accounts if backend is starting up
+        // Manual sign-in remains functional if demo account directory fails
       });
     return () => {
       active = false;
     };
   }, []);
 
-  const isBusy = loading || submitting;
-
-  const performLogin = async (u: string, p: string) => {
-    if (!u.trim()) {
-      setFormError("Please enter your staff username.");
-      return;
-    }
-    if (!p) {
-      setFormError("Please enter your password.");
-      return;
-    }
-    setFormError(null);
-    setSubmitting(true);
-    try {
-      await onLogin(u.trim(), p);
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!isBusy) {
-      await performLogin(username, password);
+    setError(null);
+    if (!username.trim()) {
+      setError('Please enter your authorized hospital staff username.');
+      return;
+    }
+    if (!password) {
+      setError('Please enter your staff password.');
+      return;
+    }
+    setIsSubmitting(true);
+    try {
+      const session = await login(username.trim(), password);
+      onLoginSuccess(session);
+    } catch (err) {
+      setError((err as Error).message || 'Authentication failed. Check your credentials.');
+    } finally {
+      setIsSubmitting(false);
     }
   };
-
-  const selectAccount = (acct: DemoAccount) => {
-    setUsername(acct.username);
-    if (acct.password) {
-      setPassword(acct.password);
-    }
-    setFormError(null);
-  };
-
-  const displayError = formError || error;
 
   return (
-    <div
-      style={{
-        minHeight: "100vh",
-        background: "linear-gradient(145deg, #f8fafc 0%, #edf6f5 52%, #f8fafc 100%)",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        padding: "28px 18px",
-      }}
-    >
+    <div className="login-shell" data-testid="login-screen">
       <motion.div
-        initial={{ opacity: 0, y: 16 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.38, ease: [0.22, 1, 0.36, 1] }}
-        style={{
-          width: "100%",
-          maxWidth: "1020px",
-          display: "grid",
-          gridTemplateColumns: "repeat(auto-fit, minmax(340px, 1fr))",
-          borderRadius: "24px",
-          overflow: "hidden",
-          background: "#ffffff",
-          border: "1px solid #e2e8f0",
-          boxShadow: "0 24px 60px rgba(15, 23, 42, 0.08)",
-        }}
+        className="login-container"
+        initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 18 }}
+        animate={reducedMotion ? { opacity: 1 } : { opacity: 1, y: 0 }}
+        transition={{ duration: reducedMotion ? 0.12 : 0.36, ease: [0.22, 1, 0.36, 1] }}
       >
-        {/* Left: Deep Navy + Teal Clinical Overview */}
-        <div
-          style={{
-            background: "linear-gradient(160deg, #0f172a 0%, #115e59 100%)",
-            color: "#ffffff",
-            padding: "36px",
-            display: "flex",
-            flexDirection: "column",
-            justifyContent: "space-between",
-          }}
-        >
-          <div>
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "28px" }}>
-              <div style={{ display: "flex", alignItems: "center", gap: "11px" }}>
-                <motion.div
-                  animate={{ scale: [1, 1.05, 1] }}
-                  transition={{ duration: 2.8, repeat: Infinity, ease: "easeInOut" }}
-                  style={{
-                    width: "42px",
-                    height: "42px",
-                    borderRadius: "12px",
-                    background: "rgba(255,255,255,0.14)",
-                    border: "1px solid rgba(255,255,255,0.25)",
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    fontWeight: 800,
-                    fontSize: "16px",
-                  }}
-                >
-                  MZ
-                </motion.div>
-                <div>
-                  <div style={{ fontWeight: 700, fontSize: "16px" }}>MINIZ</div>
-                  <div style={{ fontSize: "12px", color: "#99f6e4" }}>Hospital Transplant Operations</div>
-                </div>
+        {/* Left Clinical Hero Panel */}
+        <section className="login-hero" aria-label="MINIZ platform overview">
+          <div className="login-hero-top">
+            <div className="login-brand-lockup">
+              <div className="login-monogram" aria-hidden="true">
+                MZ
               </div>
-              <span
-                style={{
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: "6px",
-                  fontSize: "11px",
-                  fontWeight: 600,
-                  background: "rgba(255,255,255,0.12)",
-                  padding: "4px 10px",
-                  borderRadius: "999px",
-                }}
-              >
-                <span className="vf-pulse-dot" /> LIVE
-              </span>
+              <div>
+                <div className="login-brand-name">MINIZ</div>
+                <div className="login-brand-sub">Hospital Transplant Operations · Phase 3</div>
+              </div>
             </div>
+            <span className={`live-pill ${reducedMotion ? 'no-pulse' : ''}`}>
+              <span className="live-pill-dot" />
+              REAL-TIME MONITOR
+            </span>
+          </div>
 
-            <h2 style={{ fontSize: "27px", fontWeight: 750, lineHeight: 1.2, margin: "0 0 12px 0" }}>
-              Real-Time Workflow & Viability Coordination
-            </h2>
-            <p style={{ fontSize: "14px", color: "#cbd5e1", lineHeight: 1.6, margin: "0 0 24px 0" }}>
-              Track Compatibility Testing, Theatre Booking, Transportation, Hospital Arrival, and Surgery with live viability countdowns, conflict verification, and audit logging.
+          <div className="login-hero-copy">
+            <h1 className="login-hero-title">
+              Precision Workflow Coordination &amp; Viability Monitoring
+            </h1>
+            <p className="login-hero-desc">
+              Unified operational visibility across Compatibility Testing, Theatre Booking,
+              Cold-Chain Transport, Hospital Arrival, and Surgery with live countdowns, conflict
+              triage, and immutable audit logging.
             </p>
+          </div>
 
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: "10px" }}>
-              {[
-                { val: "5", label: "Workflow Stages" },
-                { val: "RBAC", label: "Role Enforced" },
-                { val: "SSE", label: "Live Telemetry" },
-              ].map((s) => (
-                <div
-                  key={s.label}
-                  style={{
-                    padding: "12px",
-                    borderRadius: "12px",
-                    background: "rgba(255,255,255,0.08)",
-                    border: "1px solid rgba(255,255,255,0.12)",
-                  }}
-                >
-                  <div style={{ fontSize: "16px", fontWeight: 750, color: "#99f6e4" }}>{s.val}</div>
-                  <div style={{ fontSize: "11.5px", color: "#e2e8f0", marginTop: "2px" }}>{s.label}</div>
-                </div>
-              ))}
+          <div className="login-pillar-grid">
+            {[
+              { icon: 'clock' as const, title: '5-Stage DAG', sub: 'Live countdowns & soft/hard limits' },
+              { icon: 'shield' as const, title: 'Role-Enforced', sub: 'Coordinator, Clinical & Reviewer RBAC' },
+              { icon: 'timeline' as const, title: 'SSE Telemetry', sub: 'HL7 v2, FHIR & GPS adapter feeds' },
+            ].map((item, idx) => (
+              <motion.div
+                key={item.title}
+                className="login-pillar-card"
+                initial={reducedMotion ? false : { opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ delay: reducedMotion ? 0 : 0.1 + idx * 0.06, duration: 0.28 }}
+              >
+                <ClinicalIcon name={item.icon} size={18} className="login-pillar-icon" />
+                <div className="login-pillar-title">{item.title}</div>
+                <div className="login-pillar-sub">{item.sub}</div>
+              </motion.div>
+            ))}
+          </div>
+
+          <div className="login-safety-box">
+            <ClinicalIcon name="shield" size={16} />
+            <span>
+              <strong>Clinical Safety Boundary:</strong> MINIZ is an operational workflow monitor
+              and decision-support system only. It never allocates organs, determines recipient
+              eligibility, declares organs safe/unsafe, or overrides clinicians and statutory
+              authorities.
+            </span>
+          </div>
+        </section>
+
+        {/* Right Sign-In & Role Access Card */}
+        <section className="login-form-panel" aria-label="Authorized staff sign-in">
+          <div className="login-form-header">
+            <span className="brand-eyebrow">Authorized Access Gate</span>
+            <h2 className="login-form-title">Hospital Staff Sign-In</h2>
+            <p className="screen-subtitle">
+              Authenticate with your staff account or select a role profile below to inspect
+              role-specific workflows.
+            </p>
+          </div>
+
+          {blockedNotice && (
+            <div className="error-banner" role="alert" data-testid="route-blocked-notice">
+              <div>
+                <strong>Authentication Required:</strong> <span>{blockedNotice}</span>
+              </div>
             </div>
-          </div>
+          )}
 
-          <div style={{ marginTop: "24px", fontSize: "12px", color: "#99f6e4", lineHeight: 1.5 }}>
-            Decision-support and workflow monitoring only. MINIZ never allocates organs, determines compatibility, authorizes surgery, or overrides clinicians or statutory authorities.
-          </div>
-        </div>
+          {error && (
+            <motion.div
+              className="error-banner"
+              role="alert"
+              data-testid="login-error"
+              initial={reducedMotion ? false : { opacity: 0, y: -4 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.18 }}
+            >
+              <div>
+                <strong>Sign-In Error:</strong> <span>{error}</span>
+              </div>
+            </motion.div>
+          )}
 
-        {/* Right: Sign-In Form + Role Autofill */}
-        <div style={{ padding: "36px", display: "flex", flexDirection: "column", justifyContent: "center" }}>
-          <h1 style={{ fontSize: "23px", fontWeight: 750, color: "#0f172a", margin: "0 0 6px 0" }}>
-            Authorized Staff Sign-In
-          </h1>
-          <p style={{ fontSize: "13.5px", color: "#475569", margin: "0 0 20px 0" }}>
-            Select a hospital role to autofill credentials or enter your staff login details.
-          </p>
-
-          <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", marginBottom: "18px" }}>
-            {accounts.map((acct) => {
-              const active = username === acct.username;
-              return (
-                <button
-                  key={acct.username}
-                  type="button"
-                  onClick={() => selectAccount(acct)}
-                  style={{
-                    padding: "7px 11px",
-                    borderRadius: "10px",
-                    border: active ? "1.5px solid #0f766e" : "1px solid #cbd5e1",
-                    background: active ? "#f0fdfa" : "#f8fafc",
-                    color: "#0f172a",
-                    fontSize: "12px",
-                    fontWeight: 600,
-                    cursor: "pointer",
-                  }}
-                >
-                  {acct.display_name} ({acct.role.replace("_", " ")})
-                </button>
-              );
-            })}
-          </div>
-
-          <form onSubmit={handleSubmit} style={{ display: "flex", flexDirection: "column", gap: "15px" }}>
-            <div>
-              <label htmlFor="staff-username" style={{ display: "block", fontSize: "12.5px", fontWeight: 600, color: "#0f172a", marginBottom: "6px" }}>
+          <form className="login-form" onSubmit={(e) => void handleSubmit(e)} noValidate>
+            <div className="form-field">
+              <label htmlFor="login-username" className="control-label">
                 Staff Username
               </label>
               <input
-                id="staff-username"
+                id="login-username"
+                data-testid="login-username"
                 type="text"
+                autoComplete="username"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
                 placeholder="e.g. coord.arya"
-                style={{
-                  width: "100%",
-                  boxSizing: "border-box",
-                  padding: "11px 14px",
-                  borderRadius: "11px",
-                  border: "1px solid #cbd5e1",
-                  background: "#f8fafc",
-                  color: "#0f172a",
-                  fontSize: "14px",
-                }}
+                className="text-input"
               />
             </div>
 
-            <div>
-              <label htmlFor="staff-password" style={{ display: "block", fontSize: "12.5px", fontWeight: 600, color: "#0f172a", marginBottom: "6px" }}>
+            <div className="form-field">
+              <label htmlFor="login-password" className="control-label">
                 Password
               </label>
-              <div style={{ position: "relative" }}>
+              <div className="password-input-wrap">
                 <input
-                  id="staff-password"
-                  type={showPassword ? "text" : "password"}
+                  id="login-password"
+                  data-testid="login-password"
+                  type={showPassword ? 'text' : 'password'}
+                  autoComplete="current-password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="Enter staff password"
-                  style={{
-                    width: "100%",
-                    boxSizing: "border-box",
-                    padding: "11px 64px 11px 14px",
-                    borderRadius: "11px",
-                    border: "1px solid #cbd5e1",
-                    background: "#f8fafc",
-                    color: "#0f172a",
-                    fontSize: "14px",
-                  }}
+                  className="text-input password-input"
                 />
                 <button
                   type="button"
+                  className="password-toggle-btn"
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
                   onClick={() => setShowPassword((v) => !v)}
-                  style={{
-                    position: "absolute",
-                    right: "10px",
-                    top: "50%",
-                    transform: "translateY(-50%)",
-                    background: "transparent",
-                    border: "none",
-                    color: "#0f766e",
-                    fontSize: "12px",
-                    fontWeight: 600,
-                    cursor: "pointer",
-                  }}
                 >
-                  {showPassword ? "Hide" : "Show"}
+                  <ClinicalIcon name={showPassword ? 'eyeOff' : 'eye'} size={16} />
+                  <span>{showPassword ? 'Hide' : 'Show'}</span>
                 </button>
               </div>
             </div>
 
-            {displayError && (
-              <div
-                role="alert"
-                style={{
-                  padding: "10px 13px",
-                  borderRadius: "10px",
-                  background: "#fef2f2",
-                  border: "1px solid #fecaca",
-                  color: "#b91c1c",
-                  fontSize: "13px",
-                  fontWeight: 500,
-                }}
-              >
-                {displayError}
-              </div>
-            )}
-
             <button
               type="submit"
-              disabled={isBusy}
-              className="vf-btn-teal"
-              style={{ padding: "12.5px 16px", fontSize: "14px" }}
+              className="btn btn-primary btn-block login-submit-btn"
+              data-testid="login-submit"
+              disabled={isSubmitting}
             >
-              {isBusy ? "Signing In..." : "Sign In to Operations"}
+              {isSubmitting ? 'Verifying Staff Session...' : 'Sign In to MINIZ Operations'}
             </button>
           </form>
-        </div>
+
+          <div className="demo-accounts-section">
+            <div className="demo-accounts-heading">
+              <span>Synthetic Demo Staff Accounts</span>
+              <span className="organ-chip">RBAC Verified</span>
+            </div>
+
+            {demoAccounts.length === 0 ? (
+              <div className="empty-state">Loading authorized role directory...</div>
+            ) : (
+              <div className="demo-account-list">
+                {demoAccounts.map((acc) => {
+                  const meta = ROLE_DESCRIPTIONS[acc.role];
+                  const selected = username === acc.username;
+                  return (
+                    <div
+                      key={acc.username}
+                      className={`demo-account-item ${selected ? 'selected' : ''}`}
+                    >
+                      <div className="demo-account-info">
+                        <div className="demo-acc-role">
+                          {acc.label} <span className="organ-chip">{meta.badge}</span>
+                        </div>
+                        <div className="demo-acc-creds">
+                          <code>{acc.username}</code>
+                        </div>
+                        <div className="demo-acc-perm">{meta.scope}</div>
+                      </div>
+                      <button
+                        type="button"
+                        className={`btn ${selected ? 'btn-primary' : ''}`}
+                        data-testid={`fill-demo-${acc.role}`}
+                        onClick={() => {
+                          setUsername(acc.username);
+                          setPassword(acc.password);
+                          setError(null);
+                        }}
+                      >
+                        {selected ? 'Selected' : 'Use Role'}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </section>
       </motion.div>
     </div>
   );
-};
-
-export default LoginScreen;
+}

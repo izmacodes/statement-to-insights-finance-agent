@@ -7,7 +7,7 @@ export default defineConfig({
   retries: 0,
   timeout: 45000,
   use: {
-    baseURL: 'http://localhost:5173',
+    baseURL: 'http://127.0.0.1:5173',
     trace: 'retain-on-failure',
   },
   projects: [
@@ -22,7 +22,7 @@ export default defineConfig({
   webServer: [
     {
       command:
-        '/Users/afeefaizma/viraflow/.venv/bin/uvicorn organ_timing.api:app --host 127.0.0.1 --port 8000',
+        'PYTHONPATH=src:. .venv/bin/uvicorn organ_timing.api:phase3_app --host 127.0.0.1 --port 8000',
       cwd: '..',
       url: 'http://127.0.0.1:8000/scenarios',
       reuseExistingServer: true,
@@ -30,8 +30,8 @@ export default defineConfig({
     },
     {
       command:
-        'arch -arm64 node ./node_modules/.bin/vite --host localhost --port 5173 --strictPort',
-      url: 'http://localhost:5173',
+        'arch -arm64 node ./node_modules/.bin/vite --host 127.0.0.1 --port 5173 --strictPort',
+      url: 'http://127.0.0.1:5173',
       reuseExistingServer: true,
       timeout: 30000,
     },

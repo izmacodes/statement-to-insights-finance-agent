@@ -16,10 +16,18 @@ function rectsOverlap(a: RectBox, b: RectBox): boolean {
   return horiz && vert;
 }
 
-test.describe('ViraFlow Hospital Operations E2E', () => {
+test.describe('MINIZ Hospital Operations E2E', () => {
   test('blocks unauthenticated deep links, authenticates coordinator, monitors cases, resolves conflict, and logs out', async ({
     page,
   }) => {
+    const runtimeErrors: string[] = [];
+    page.on('pageerror', (err) => runtimeErrors.push(`pageerror: ${err.message}`));
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') {
+        runtimeErrors.push(`console.error: ${msg.text()}`);
+      }
+    });
+
     // Direct URL access without authentication must be blocked
     await page.goto('/cases/MNZ-2026-101');
     await expect(page.getByTestId('login-screen')).toBeVisible();
@@ -30,6 +38,8 @@ test.describe('ViraFlow Hospital Operations E2E', () => {
     await page.getByTestId('login-password').fill('bad-pass');
     await page.getByTestId('login-submit').click();
     await expect(page.getByTestId('login-error')).toBeVisible();
+    // Clear expected 401 console error from the intentional invalid-login test above
+    runtimeErrors.length = 0;
 
     // Fill demo Coordinator account and sign in
     await page.getByTestId('fill-demo-coordinator').click();
@@ -92,6 +102,8 @@ test.describe('ViraFlow Hospital Operations E2E', () => {
     await page.goto('/alerts');
     await expect(page.getByTestId('login-screen')).toBeVisible();
     await expect(page.getByTestId('route-blocked-notice')).toBeVisible();
+
+    expect(runtimeErrors).toEqual([]);
   });
 
   for (const vp of [
@@ -160,5 +172,17 @@ test.describe('ViraFlow Hospital Operations E2E', () => {
         .length
     );
     expect(infiniteWebAnimations).toBe(0);
+  });
+
+  test('renders mobile viewport without horizontal overflow', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('/');
+    await page.getByTestId('fill-demo-coordinator').click();
+    await page.getByTestId('login-submit').click();
+    await expect(page.getByTestId('phase3-dashboard')).toBeVisible();
+    const overflowX = await page.evaluate(
+      () => document.documentElement.scrollWidth > window.innerWidth
+    );
+    expect(overflowX).toBe(false);
   });
 });

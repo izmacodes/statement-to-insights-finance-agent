@@ -47,9 +47,18 @@ async function apiRequest<T>(
   if (!res.ok) {
     let detail = `Request failed (HTTP ${res.status})`;
     try {
-      const errBody = (await res.json()) as { detail?: string };
-      if (errBody?.detail) {
+      const errBody = (await res.json()) as {
+        detail?: string | Array<{ msg?: string; loc?: Array<string | number> }>;
+      };
+      if (typeof errBody?.detail === 'string' && errBody.detail) {
         detail = errBody.detail;
+      } else if (Array.isArray(errBody?.detail) && errBody.detail.length > 0) {
+        detail = errBody.detail
+          .map((item) => {
+            const loc = Array.isArray(item.loc) ? item.loc.slice(1).join('.') : '';
+            return loc ? `${loc}: ${item.msg ?? 'Invalid value'}` : item.msg ?? 'Invalid value';
+          })
+          .join('; ');
       }
     } catch {
       // keep fallback detail

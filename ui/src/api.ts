@@ -9,6 +9,9 @@ export function getApiBase(): string {
   if (typeof configured === 'string' && configured.trim() !== '') {
     return configured.trim().replace(/\/+$/, '');
   }
+  if (typeof window !== 'undefined' && window.location?.origin) {
+    return '';
+  }
   return 'http://127.0.0.1:8000';
 }
 

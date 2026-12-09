@@ -434,28 +434,6 @@ def create_app(
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    @api.post("/api/v3/cases/{case_id}/timing-config")
-    def update_timing_config(
-        case_id: str,
-        req: TimingConfigRequest,
-        user: dict[str, Any] = Depends(require_roles("coordinator")),
-    ) -> dict[str, Any]:
-        try:
-            updated = phase3_db.update_case_timing_config(
-                case_id=case_id,
-                soft_limit_hours=req.soft_limit_hours,
-                hard_limit_hours=req.hard_limit_hours,
-                durations_hours=req.durations_hours,
-                actor_username=user["username"],
-                actor_role=user["role"],
-            )
-            phase3_engine.evaluate_case_alerts(case_id)
-            return _build_case_payload(updated)
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-
     @api.get("/api/v3/events")
     def get_events(
         case_id: str | None = None,
@@ -500,28 +478,6 @@ def create_app(
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    @api.post("/api/v3/cases/{case_id}/timing-config")
-    def update_timing_config(
-        case_id: str,
-        req: TimingConfigRequest,
-        user: dict[str, Any] = Depends(require_roles("coordinator")),
-    ) -> dict[str, Any]:
-        try:
-            updated = phase3_db.update_case_timing_config(
-                case_id=case_id,
-                soft_limit_hours=req.soft_limit_hours,
-                hard_limit_hours=req.hard_limit_hours,
-                durations_hours=req.durations_hours,
-                actor_username=user["username"],
-                actor_role=user["role"],
-            )
-            phase3_engine.evaluate_case_alerts(case_id)
-            return _build_case_payload(updated)
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-
     @api.get("/api/v3/confirmations")
     def get_confirmations(
         status: str | None = None,
@@ -549,28 +505,6 @@ def create_app(
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    @api.post("/api/v3/cases/{case_id}/timing-config")
-    def update_timing_config(
-        case_id: str,
-        req: TimingConfigRequest,
-        user: dict[str, Any] = Depends(require_roles("coordinator")),
-    ) -> dict[str, Any]:
-        try:
-            updated = phase3_db.update_case_timing_config(
-                case_id=case_id,
-                soft_limit_hours=req.soft_limit_hours,
-                hard_limit_hours=req.hard_limit_hours,
-                durations_hours=req.durations_hours,
-                actor_username=user["username"],
-                actor_role=user["role"],
-            )
-            phase3_engine.evaluate_case_alerts(case_id)
-            return _build_case_payload(updated)
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-
     @api.get("/api/v3/unmapped")
     def get_unmapped(user: dict[str, Any] = Depends(require_auth)) -> dict[str, Any]:
         return {"unmapped_events": phase3_engine.list_unmapped_events()}
@@ -591,28 +525,6 @@ def create_app(
                 reviewer_role=user["role"],
             )
             return {"unmapped_event": reviewed}
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-    @api.post("/api/v3/cases/{case_id}/timing-config")
-    def update_timing_config(
-        case_id: str,
-        req: TimingConfigRequest,
-        user: dict[str, Any] = Depends(require_roles("coordinator")),
-    ) -> dict[str, Any]:
-        try:
-            updated = phase3_db.update_case_timing_config(
-                case_id=case_id,
-                soft_limit_hours=req.soft_limit_hours,
-                hard_limit_hours=req.hard_limit_hours,
-                durations_hours=req.durations_hours,
-                actor_username=user["username"],
-                actor_role=user["role"],
-            )
-            phase3_engine.evaluate_case_alerts(case_id)
-            return _build_case_payload(updated)
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except ValueError as exc:
@@ -742,270 +654,12 @@ def create_app(
 app = create_app()
 
 
-def create_phase3_app(db=None):
-    import asyncio
-    import json
-    from datetime import datetime, timezone
-    from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
-    from fastapi.middleware.cors import CORSMiddleware
-    from fastapi.responses import StreamingResponse
-    from pydantic import BaseModel, Field
-    from organ_timing.models import Event, OrganType
-    from organ_timing.phase3_db import Phase3Database, utc_now
-    from organ_timing.phase3_engine import Phase3Engine
+def create_phase3_app(
+    db: Phase3Database | None = None,
+    stream_delay_seconds: float = 0.02,
+) -> FastAPI:
+    """Create the unified Phase 3 + scenario replay FastAPI application."""
+    return create_app(stream_delay_seconds=stream_delay_seconds, db=db)
 
-    SAFETY_BOUNDARY_NOTE = (
-        "Decision-support and workflow monitoring only. MINIZ never allocates organs, "
-        "determines clinical compatibility, authorizes surgery, or overrides clinicians "
-        "and statutory authorities."
-    )
 
-    class LoginRequest(BaseModel):
-        username: str = Field(..., min_length=1)
-        password: str = Field(..., min_length=1)
-
-    class CreateCaseRequest(BaseModel):
-        case_id: str = Field(..., min_length=2)
-        organ_id: str = Field(..., min_length=2)
-        organ_type: OrganType
-        procurement_time: datetime | None = None
-        soft_limit_hours: float | None = Field(default=None, gt=0)
-        hard_limit_hours: float | None = Field(default=None, gt=0)
-        connection_mode: str = Field(default="simulated")
-        durations_hours: dict[str, float] | None = None
-
-    class IngestEventRequest(BaseModel):
-        event_id: str = Field(..., min_length=1)
-        case_id: str | None = None
-        organ_id: str = Field(..., min_length=1)
-        source: str = Field(..., min_length=1)
-        source_event_type: str = Field(..., min_length=1)
-        occurred_at: datetime | None = None
-        payload: dict = Field(default_factory=dict)
-        is_simulated: bool = True
-
-    class ConnectionModeRequest(BaseModel):
-        connection_mode: str
-        connection_error: str | None = None
-
-    class AlertStatusRequest(BaseModel):
-        status: str
-
-    class ResolveConfirmationRequest(BaseModel):
-        accepted_record_label: str
-        review_reason: str = Field(..., min_length=3)
-
-    class ReviewUnmappedRequest(BaseModel):
-        review_status: str
-        mapped_step_id: str | None = None
-        review_notes: str = Field(default="")
-
-    def _extract_token(
-        authorization: str | None = Header(default=None),
-        token_query: str | None = Query(default=None, alias="token"),
-    ) -> str | None:
-        if authorization and authorization.lower().startswith("bearer "):
-            return authorization.split(" ", 1)[1].strip()
-        if token_query:
-            return token_query.strip()
-        return None
-
-    phase3_db = db or Phase3Database()
-    phase3_engine = Phase3Engine(phase3_db)
-    p3 = FastAPI(
-        title="MINIZ Hospital Transplant Workflow Monitoring & Decision-Support API",
-        version="3.0.0",
-    )
-    p3.state.phase3_db = phase3_db
-    p3.state.phase3_engine = phase3_engine
-    p3.add_middleware(
-        CORSMiddleware,
-        allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
-        allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
-    )
-
-    def require_auth(token: str | None = Depends(_extract_token)):
-        user = phase3_db.get_session_user(token)
-        if not user:
-            raise HTTPException(status_code=401, detail="Authentication required")
-        return user
-
-    def require_roles(*roles: str):
-        def _check(user=Depends(require_auth)):
-            if user["role"] not in roles:
-                raise HTTPException(status_code=403, detail="Insufficient role permissions")
-            return user
-        return _check
-
-    def _case_bundle(row: dict) -> dict:
-        cid = row["case_id"]
-        steps = phase3_db.get_steps_for_case(cid)
-        timing = phase3_engine.compute_timing_snapshot(row, steps)
-        open_alerts = phase3_engine.list_alerts(case_id=cid, status="open")
-        pending_confs = [c for c in phase3_engine.list_confirmations(status="pending") if c["case_id"] == cid]
-        events = phase3_db.list_events(case_id=cid)
-        return {
-            "case": row,
-            "steps": steps,
-            "timing": timing,
-            "active_alerts_count": len(open_alerts),
-            "pending_confirmations_count": len(pending_confs),
-            "events": events[:30],
-            "data_source_label": (
-                "SIMULATED DATA" if row["connection_mode"] == "simulated"
-                else ("LIVE-CONNECTED DATA" if row["connection_mode"] == "live" else "CONNECTION UNAVAILABLE")
-            ),
-        }
-
-    @p3.get("/api/v3/auth/demo-accounts")
-    def demo_accounts():
-        return {"synthetic_data": True, "safety_boundary": SAFETY_BOUNDARY_NOTE, "accounts": phase3_db.list_demo_accounts()}
-
-    @p3.post("/api/v3/auth/login")
-    def login(req: LoginRequest):
-        session = phase3_db.authenticate_user(req.username, req.password)
-        if not session:
-            raise HTTPException(status_code=401, detail="Invalid credentials")
-        return {"synthetic_demo_auth": True, "safety_boundary": SAFETY_BOUNDARY_NOTE, **session}
-
-    @p3.get("/api/v3/auth/me")
-    def auth_me(user=Depends(require_auth)):
-        return {"user": user, "safety_boundary": SAFETY_BOUNDARY_NOTE}
-
-    @p3.post("/api/v3/auth/logout")
-    def logout(user=Depends(require_auth), token: str | None = Depends(_extract_token)):
-        phase3_db.revoke_session(token, actor=user)
-        return {"logged_out": True}
-
-    @p3.get("/api/v3/cases")
-    def list_cases(user=Depends(require_auth)):
-        return {"role": user["role"], "safety_boundary": SAFETY_BOUNDARY_NOTE, "cases": [_case_bundle(r) for r in phase3_db.list_case_rows()]}
-
-    @p3.post("/api/v3/cases", status_code=201)
-    def create_case(req: CreateCaseRequest, user=Depends(require_roles("coordinator", "clinical_staff"))):
-        proc = req.procurement_time or utc_now()
-        if proc.tzinfo is None:
-            proc = proc.replace(tzinfo=timezone.utc)
-        row = phase3_db.create_case(
-            case_id=req.case_id,
-            organ_id=req.organ_id,
-            organ_type=req.organ_type,
-            procurement_time=proc,
-            soft_limit_hours=req.soft_limit_hours,
-            hard_limit_hours=req.hard_limit_hours,
-            connection_mode=req.connection_mode,
-            durations_hours=req.durations_hours,
-            actor_username=user["username"],
-            actor_role=user["role"],
-        )
-        phase3_engine.evaluate_case_alerts(row["case_id"])
-        return _case_bundle(phase3_db.get_case_row(row["case_id"]))
-
-    @p3.get("/api/v3/cases/{case_id}")
-    def get_case(case_id: str, user=Depends(require_auth)):
-        try:
-            row = phase3_db.get_case_row(case_id)
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-        return {
-            "safety_boundary": SAFETY_BOUNDARY_NOTE,
-            **_case_bundle(row),
-            "alerts": phase3_engine.list_alerts(case_id=case_id),
-            "confirmations": [c for c in phase3_engine.list_confirmations() if c["case_id"] == case_id],
-            "unmapped_events": [u for u in phase3_engine.list_unmapped_events() if u["case_id"] == case_id],
-            "audit": phase3_db.get_audit_log(case_id=case_id),
-        }
-
-    @p3.post("/api/v3/cases/{case_id}/connection")
-    def update_connection(case_id: str, req: ConnectionModeRequest, user=Depends(require_roles("coordinator", "clinical_staff"))):
-        try:
-            phase3_db.get_case_row(case_id)
-            updated = phase3_db.set_connection_mode(case_id, req.connection_mode, req.connection_error, user["username"], user["role"])
-            phase3_engine.evaluate_case_alerts(case_id)
-            return _case_bundle(updated)
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-
-    @p3.post("/api/v3/events/ingest")
-    def ingest_event(req: IngestEventRequest, user=Depends(require_roles("coordinator", "clinical_staff"))):
-        occ = req.occurred_at or utc_now()
-        if occ.tzinfo is None:
-            occ = occ.replace(tzinfo=timezone.utc)
-        ev = Event(
-            event_id=req.event_id,
-            organ_id=req.organ_id,
-            source=req.source,
-            source_event_type=req.source_event_type,
-            occurred_at=occ,
-            payload=req.payload,
-        )
-        res = phase3_engine.ingest_event(ev, case_id=req.case_id, is_simulated=req.is_simulated, actor_username=user["username"], actor_role=user["role"])
-        return {"result": res, "case_detail": _case_bundle(phase3_db.get_case_row(res["case_id"]))}
-
-    @p3.get("/api/v3/events")
-    def get_events(case_id: str | None = None, step_id: str | None = None, event_type: str | None = None, verification_status: str | None = None, user=Depends(require_auth)):
-        return {"events": phase3_db.list_events(case_id=case_id, step_id=step_id, event_type=event_type, verification_status=verification_status)}
-
-    @p3.get("/api/v3/alerts")
-    def get_alerts(case_id: str | None = None, status: str | None = None, user=Depends(require_auth)):
-        return {"alerts": phase3_engine.list_alerts(case_id=case_id, status=status)}
-
-    @p3.post("/api/v3/alerts/{alert_id}/status")
-    def set_alert_status(alert_id: str, req: AlertStatusRequest, user=Depends(require_roles("coordinator", "clinical_staff", "reviewer"))):
-        return {"alert": phase3_engine.update_alert_status(alert_id, req.status, user["username"], user["role"])}
-
-    @p3.get("/api/v3/confirmations")
-    def get_confirmations(status: str | None = None, user=Depends(require_auth)):
-        return {"confirmations": phase3_engine.list_confirmations(status=status)}
-
-    @p3.post("/api/v3/confirmations/{confirmation_id}/resolve")
-    def resolve_confirmation(confirmation_id: str, req: ResolveConfirmationRequest, user=Depends(require_roles("coordinator", "reviewer"))):
-        return {"confirmation": phase3_engine.resolve_confirmation(confirmation_id, req.accepted_record_label, req.review_reason, user["username"], user["role"])}
-
-    @p3.get("/api/v3/unmapped")
-    def get_unmapped(user=Depends(require_auth)):
-        return {"unmapped_events": phase3_engine.list_unmapped_events()}
-
-    @p3.post("/api/v3/unmapped/{unmapped_id}/review")
-    def review_unmapped(unmapped_id: str, req: ReviewUnmappedRequest, user=Depends(require_roles("coordinator", "reviewer"))):
-        return {"unmapped_event": phase3_engine.review_unmapped_event(unmapped_id, req.review_status, req.mapped_step_id, req.review_notes, user["username"], user["role"])}
-
-    @p3.get("/api/v3/audit")
-    def get_audit(case_id: str | None = None, user=Depends(require_auth)):
-        return {"audit_log": phase3_db.get_audit_log(case_id=case_id)}
-
-    @p3.get("/api/v3/integrations/spec")
-    def integration_specs(user=Depends(require_auth)):
-        return {
-            "status": "documented_contracts_ready_for_hospital_approval",
-            "safety_boundary": SAFETY_BOUNDARY_NOTE,
-            "interfaces": [
-                {"system": "LIS", "protocol": "HL7 v2.x ORU_R01 / FHIR DiagnosticReport"},
-                {"system": "HIS & Theatre", "protocol": "FHIR Appointment / Encounter"},
-                {"system": "Courier GPS", "protocol": "Signed Webhook / FHIR DeviceMetric"},
-            ],
-        }
-
-    @p3.get("/api/v3/stream")
-    async def stream_phase3(request: Request, user=Depends(require_auth)):
-        async def gen():
-            tick = 0
-            while True:
-                if await request.is_disconnected():
-                    break
-                tick += 1
-                payload = {
-                    "tick": tick,
-                    "server_time_utc": utc_now().isoformat(),
-                    "viewer": user["username"],
-                    "cases": [_case_bundle(r) for r in phase3_db.list_case_rows()],
-                }
-                yield f"event: phase3_heartbeat\ndata: {json.dumps(payload)}\n\n"
-                await asyncio.sleep(2.0)
-        return StreamingResponse(gen(), media_type="text/event-stream")
-
-    return p3
-
-phase3_app = create_phase3_app()
+phase3_app = app
