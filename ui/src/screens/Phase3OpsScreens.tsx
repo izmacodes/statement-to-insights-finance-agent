@@ -1,864 +1,291 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import {
-  fetchAlerts,
-  fetchAuditLog,
-  fetchConfirmations,
-  fetchEvents,
-  fetchIntegrationSpecs,
-  fetchUnmappedEvents,
-  resolveConfirmation,
-  reviewUnmappedEvent,
-  updateAlertStatus,
-  updateConnectionMode,
-} from '../phase3Api';
-import { formatUtcShort, getConnectionBadge } from '../phase3Format';
-import type {
-  AuditEntry,
-  AuthUser,
-  CaseSummaryPayload,
-  ConnectionMode,
-  IntegrationSpecsResponse,
-  Phase3Alert,
-  Phase3Confirmation,
-  Phase3Event,
-  UnmappedEventRecord,
-} from '../phase3Types';
+import React, { useState } from "react";
+import { motion } from "framer-motion";
 
-interface SharedOpsProps {
-  token: string;
-  user: AuthUser;
-  cases: CaseSummaryPayload[];
-  refreshTick: number;
-  onDataMutated: () => Promise<void>;
-  onOpenCase: (caseId: string) => void;
+interface Props {
+  section: "alerts" | "confirmations" | "unmapped" | "audit" | "integrations";
+  user: any;
+  alerts: any[];
+  confirmations: any[];
+  unmappedEvents: any[];
+  auditLog: any[];
+  integrationSpec: any;
+  onUpdateAlert: (alertId: string, status: string) => Promise<void>;
+  onResolveConfirmation: (id: string, acceptedLabel: string, reason: string) => Promise<void>;
+  onReviewUnmapped: (id: string, reviewStatus: string, stepId?: string | null, notes?: string) => Promise<void>;
+  onToast?: (msg: string, kind?: "success" | "error") => void;
 }
 
-export function Phase3AlertCentre({
-  token,
-  cases,
-  refreshTick,
-  onDataMutated,
-  onOpenCase,
-}: SharedOpsProps) {
-  const [alerts, setAlerts] = useState<Phase3Alert[]>([]);
-  const [caseFilter, setCaseFilter] = useState('');
-  const [statusFilter, setStatusFilter] = useState('');
-  const [sevFilter, setSevFilter] = useState('');
-  const [loading, setLoading] = useState(true);
-  const [err, setErr] = useState<string | null>(null);
+export const Phase3OpsScreens: React.FC<Props> = ({
+  section,
+  user,
+  alerts,
+  confirmations,
+  unmappedEvents,
+  auditLog,
+  integrationSpec,
+  onUpdateAlert,
+  onResolveConfirmation,
+  onReviewUnmapped,
+  onToast,
+}) => {
+  const canAckAlert = user?.role === "coordinator" || user?.role === "clinical_staff" || user?.role === "reviewer";
+  const canResolveQueue = user?.role === "coordinator" || user?.role === "reviewer";
+  const [reasons, setReasons] = useState<Record<string, string>>({});
 
-  const load = useCallback(async () => {
-    try {
-      const res = await fetchAlerts(token, {
-        case_id: caseFilter || undefined,
-        status: statusFilter || undefined,
-      });
-      setAlerts(res.alerts);
-      setErr(null);
-    } catch (e) {
-      setErr((e as Error).message);
-    } finally {
-      setLoading(false);
-    }
-  }, [token, caseFilter, statusFilter]);
+  const setReasonFor = (id: string, val: string) => setReasons((prev) => ({ ...prev, [id]: val }));
 
-  useEffect(() => {
-    void load();
-  }, [load, refreshTick]);
-
-  const filtered = useMemo(
-    () => (sevFilter ? alerts.filter((a) => a.severity === sevFilter) : alerts),
-    [alerts, sevFilter]
-  );
-
-  const handleStatus = async (alertId: string, status: 'acknowledged' | 'resolved') => {
-    setErr(null);
-    try {
-      await updateAlertStatus(token, alertId, status);
-      await load();
-      await onDataMutated();
-    } catch (e) {
-      setErr((e as Error).message);
-    }
-  };
-
-  return (
-    <section className="screen-panel" data-testid="phase3-alerts-view">
-      <div className="screen-header">
-        <div>
-          <h2 className="screen-title">Intelligent Alert Centre</h2>
-          <p className="screen-subtitle">
-            Deduplicated alerts across lab delays, transport delays, theatre conflicts, missing
-            expected events, limit violations, unmapped events, and failed connections.
-          </p>
-        </div>
-        <div className="controls-row">
-          <select
-            className="scenario-select compact-select"
-            value={caseFilter}
-            onChange={(e) => setCaseFilter(e.target.value)}
-            aria-label="Filter alerts by case"
-          >
-            <option value="">All Cases</option>
-            {cases.map((c) => (
-              <option key={c.case.case_id} value={c.case.case_id}>
-                {c.case.case_id}
-              </option>
-            ))}
-          </select>
-          <select
-            className="scenario-select compact-select"
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
-            aria-label="Filter alerts by status"
-          >
-            <option value="">All Statuses</option>
-            <option value="open">Open</option>
-            <option value="acknowledged">Acknowledged</option>
-            <option value="resolved">Resolved (History)</option>
-          </select>
-          <select
-            className="scenario-select compact-select"
-            value={sevFilter}
-            onChange={(e) => setSevFilter(e.target.value)}
-            aria-label="Filter alerts by severity"
-          >
-            <option value="">All Severities</option>
-            <option value="critical">Critical</option>
-            <option value="warning">Warning</option>
-            <option value="info">Info</option>
-          </select>
-        </div>
-      </div>
-
-      {err && (
-        <div className="error-banner" role="alert">
-          <span>{err}</span>
-        </div>
-      )}
-
-      {loading ? (
-        <div className="empty-state">Loading alert ledger...</div>
-      ) : filtered.length === 0 ? (
-        <div className="empty-state">No alerts match the selected filters.</div>
-      ) : (
-        <div className="alert-group">
-          {filtered.map((a) => (
-            <article
-              key={a.alert_id}
-              className={`alert-card severity-${a.severity}`}
-              data-testid={`alert-row-${a.alert_id}`}
-            >
-              <div className="alert-card-head">
-                <div className="case-id-row">
-                  <span className="alert-rule-id">{a.rule_id}</span>
-                  <span className="status-badge status-pending">{a.alert_id}</span>
-                  <span className="status-badge status-in_progress">{a.case_id}</span>
-                  {a.step_id && <span className="organ-chip">{a.step_id}</span>}
+  if (section === "alerts") {
+    return (
+      <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
+        <h2 style={{ margin: 0, fontSize: "20px", color: "#0f172a" }}>Operational Alerts & Notifications</h2>
+        {alerts.length === 0 ? (
+          <div className="vf-surface" style={{ padding: "28px", color: "#475569" }}>No alerts recorded yet.</div>
+        ) : (
+          alerts.map((a: any) => (
+            <div key={a.alert_id} className="vf-surface" style={{ padding: "16px 20px", display: "flex", justifyContent: "space-between", alignItems: "center", gap: "14px", flexWrap: "wrap" }}>
+              <div>
+                <div style={{ fontWeight: 700, color: "#0f172a" }}>{a.title || a.alert_type}</div>
+                <div style={{ fontSize: "13px", color: "#475569", marginTop: "4px" }}>{a.message}</div>
+                <div style={{ fontSize: "12px", color: "#64748b", marginTop: "4px" }}>
+                  Case: <strong>{a.case_id}</strong> · Severity: <strong>{a.severity}</strong> · Status: <strong>{a.status}</strong>
                 </div>
-                <span
-                  className={`status-badge ${
-                    a.status === 'resolved'
-                      ? 'status-completed'
-                      : a.status === 'acknowledged'
-                        ? 'status-in_progress'
-                        : 'status-breach'
-                  }`}
-                >
-                  {a.status.toUpperCase()}
-                </span>
               </div>
-              <p className="alert-message">{a.reason}</p>
-              <div className="alert-affected">
-                Created: {formatUtcShort(a.created_at)} · Updated: {formatUtcShort(a.updated_at)}
-                {a.resolved_at ? ` · Resolved: ${formatUtcShort(a.resolved_at)}` : ''}
-                {a.acknowledged_by ? ` · Ack by: ${a.acknowledged_by}` : ''}
-              </div>
-              <div className="controls-row">
+              {a.status === "open" && canAckAlert && (
                 <button
                   type="button"
-                  className="btn"
-                  onClick={() => onOpenCase(a.case_id)}
+                  onClick={async () => {
+                    try {
+                      await onUpdateAlert(a.alert_id, "acknowledged");
+                      onToast?.("Alert acknowledged.", "success");
+                    } catch (err: any) {
+                      onToast?.(err?.message || "Failed to update alert.", "error");
+                    }
+                  }}
+                  className="vf-btn-teal"
+                  style={{ padding: "8px 14px", fontSize: "12.5px" }}
                 >
-                  Inspect Case
+                  Acknowledge Alert
                 </button>
-                {a.status === 'open' && (
-                  <button
-                    type="button"
-                    className="btn"
-                    onClick={() => void handleStatus(a.alert_id, 'acknowledged')}
-                  >
-                    Acknowledge
-                  </button>
-                )}
-                {a.status !== 'resolved' && (
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    onClick={() => void handleStatus(a.alert_id, 'resolved')}
-                  >
-                    Mark Resolved
-                  </button>
-                )}
-              </div>
-            </article>
-          ))}
-        </div>
-      )}
-    </section>
-  );
-}
-
-export function Phase3ConfirmationCentre({
-  token,
-  user,
-  refreshTick,
-  onDataMutated,
-  onOpenCase,
-}: SharedOpsProps) {
-  const [confirmations, setConfirmations] = useState<Phase3Confirmation[]>([]);
-  const [unmapped, setUnmapped] = useState<UnmappedEventRecord[]>([]);
-  const [reasons, setReasons] = useState<Record<string, string>>({});
-  const [mapChoice, setMapChoice] = useState<Record<string, string>>({});
-  const [mapNotes, setMapNotes] = useState<Record<string, string>>({});
-  const [msg, setMsg] = useState<string | null>(null);
-  const [err, setErr] = useState<string | null>(null);
-
-  const canReview = user.role === 'coordinator' || user.role === 'reviewer';
-
-  const load = useCallback(async () => {
-    try {
-      const [cRes, uRes] = await Promise.all([
-        fetchConfirmations(token),
-        fetchUnmappedEvents(token),
-      ]);
-      setConfirmations(cRes.confirmations);
-      setUnmapped(uRes.unmapped_events);
-      setErr(null);
-    } catch (e) {
-      setErr((e as Error).message);
-    }
-  }, [token]);
-
-  useEffect(() => {
-    void load();
-  }, [load, refreshTick]);
-
-  const handleResolve = async (
-    confId: string,
-    label: 'record_a' | 'record_b'
-  ) => {
-    setErr(null);
-    setMsg(null);
-    const reason = (reasons[confId] ?? '').trim();
-    if (reason.length < 3) {
-      setErr('Please enter a clinical/operational justification (minimum 3 characters).');
-      return;
-    }
-    try {
-      await resolveConfirmation(token, confId, label, reason);
-      setMsg(`Confirmation ${confId} resolved (${label}) and recorded in audit history.`);
-      await load();
-      await onDataMutated();
-    } catch (e) {
-      setErr((e as Error).message);
-    }
-  };
-
-  const handleUnmappedReview = async (
-    unmId: string,
-    status: 'mapped' | 'dismissed'
-  ) => {
-    setErr(null);
-    setMsg(null);
-    const step = mapChoice[unmId] || 'transport';
-    const notes = mapNotes[unmId] || 'Reviewed by authorized operator';
-    try {
-      await reviewUnmappedEvent(token, unmId, {
-        review_status: status,
-        mapped_step_id: status === 'mapped' ? step : null,
-        review_notes: notes,
-      });
-      setMsg(`Unmapped event ${unmId} marked ${status}.`);
-      await load();
-      await onDataMutated();
-    } catch (e) {
-      setErr((e as Error).message);
-    }
-  };
-
-  const pendingConfs = confirmations.filter((c) => c.status === 'pending');
-  const resolvedConfs = confirmations.filter((c) => c.status === 'resolved');
-  const pendingUnmapped = unmapped.filter((u) => u.review_status === 'pending_review');
-
-  return (
-    <div className="phase3-stack" data-testid="phase3-confirmations-view">
-      {msg && (
-        <div className="success-banner" role="status" data-testid="confirm-success-banner">
-          <span>{msg}</span>
-        </div>
-      )}
-      {err && (
-        <div className="error-banner" role="alert" data-testid="confirm-error-banner">
-          <span>{err}</span>
-        </div>
-      )}
-
-      <section className="screen-panel">
-        <div className="screen-header">
-          <div>
-            <h2 className="screen-title">Human Confirmation &amp; Conflict Queue</h2>
-            <p className="screen-subtitle">
-              Both conflicting source records are preserved verbatim. Authorized Coordinators and
-              Reviewers must inspect and record a reason; ViraFlow never auto-resolves conflicts.
-            </p>
-          </div>
-          <span className="tab-count conflict">{pendingConfs.length} pending</span>
-        </div>
-
-        {!canReview && (
-          <div className="inline-warning-note">
-            You are signed in as <strong>Clinical Staff</strong>. You can inspect conflicts here,
-            but only a <strong>Coordinator</strong> or <strong>Reviewer</strong> can authorize
-            resolutions.
-          </div>
+              )}
+            </div>
+          ))
         )}
+      </motion.div>
+    );
+  }
 
-        {pendingConfs.length === 0 ? (
-          <div className="empty-state">No conflicting operational records awaiting confirmation.</div>
+  if (section === "confirmations") {
+    return (
+      <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
+        <h2 style={{ margin: 0, fontSize: "20px", color: "#0f172a" }}>Conflict Detection, Verification & Resolution</h2>
+        {confirmations.length === 0 ? (
+          <div className="vf-surface" style={{ padding: "28px", color: "#475569" }}>No conflict verification items in queue.</div>
         ) : (
-          <div className="queue-list">
-            {pendingConfs.map((c) => (
-              <article
-                key={c.confirmation_id}
-                className="conflict-card active"
-                data-testid={`pending-conf-${c.confirmation_id}`}
-              >
-                <div className="screen-header">
-                  <div>
-                    <h3 className="step-node-name">
-                      {c.confirmation_id} · Case {c.case_id} ({c.step_id ?? 'workflow'})
-                    </h3>
-                    <p className="screen-subtitle">{c.difference_summary}</p>
-                  </div>
-                  <div className="controls-row">
-                    <button type="button" className="btn" onClick={() => onOpenCase(c.case_id)}>
-                      Open Case
-                    </button>
-                    <span className="status-badge status-conflict">{c.conflict_type}</span>
-                  </div>
+          confirmations.map((c: any) => {
+            const id = c.confirmation_id;
+            const rVal = reasons[id] || "";
+            return (
+              <div key={id} className="vf-surface" style={{ padding: "18px 20px", display: "flex", flexDirection: "column", gap: "10px" }}>
+                <div style={{ fontWeight: 700, color: "#0f172a" }}>
+                  {c.reason || "Timestamp / Telemetry Discrepancy"} · Case {c.case_id}
                 </div>
-
-                <div className="conflict-sources">
-                  <div className="source-box">
-                    <div className="summary-key">
-                      Record A · Source: {String(c.record_a.source ?? 'Unknown')}
-                    </div>
-                    <pre className="json-pre">{JSON.stringify(c.record_a, null, 2)}</pre>
-                  </div>
-                  <div className="source-box">
-                    <div className="summary-key">
-                      Record B · Source: {String(c.record_b.source ?? 'Unknown')}
-                    </div>
-                    <pre className="json-pre">{JSON.stringify(c.record_b, null, 2)}</pre>
-                  </div>
+                <div style={{ fontSize: "12.5px", color: "#475569" }}>
+                  Status: <strong>{c.status}</strong> · Step: <strong>{c.step_id || "—"}</strong>
                 </div>
-
-                {canReview && (
-                  <div className="resolve-bar">
+                {c.status === "pending" && (
+                  <div style={{ display: "flex", gap: "10px", flexWrap: "wrap", alignItems: "center" }}>
                     <input
-                      type="text"
-                      className="text-input"
-                      data-testid={`conf-reason-${c.confirmation_id}`}
-                      placeholder="Enter verification reason (required)..."
-                      value={reasons[c.confirmation_id] ?? ''}
-                      onChange={(e) =>
-                        setReasons((p) => ({ ...p, [c.confirmation_id]: e.target.value }))
-                      }
+                      value={rVal}
+                      onChange={(e) => setReasonFor(id, e.target.value)}
+                      placeholder="Required human review reason..."
+                      style={{ flex: "1 1 240px", padding: "8px 12px", borderRadius: "9px", border: "1px solid #cbd5e1" }}
                     />
                     <button
                       type="button"
-                      className="btn btn-confirm"
-                      data-testid={`accept-a-${c.confirmation_id}`}
-                      onClick={() => void handleResolve(c.confirmation_id, 'record_a')}
+                      disabled={!canResolveQueue || !rVal.trim()}
+                      onClick={async () => {
+                        try {
+                          await onResolveConfirmation(id, "verified_clinical_record", rVal.trim());
+                          onToast?.("Conflict resolution recorded in audit log.", "success");
+                        } catch (err: any) {
+                          onToast?.(err?.message || "Resolution denied or failed.", "error");
+                        }
+                      }}
+                      className="vf-btn-teal"
+                      style={{ padding: "8px 14px", fontSize: "12.5px", opacity: canResolveQueue ? 1 : 0.5 }}
                     >
-                      Accept Record A
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-primary"
-                      data-testid={`accept-b-${c.confirmation_id}`}
-                      onClick={() => void handleResolve(c.confirmation_id, 'record_b')}
-                    >
-                      Accept Record B
+                      Verify & Resolve
                     </button>
                   </div>
                 )}
-              </article>
-            ))}
-          </div>
-        )}
-
-        {resolvedConfs.length > 0 && (
-          <div className="alert-group" style={{ marginTop: '18px' }}>
-            <h3 className="alert-group-title">Audited Verification History ({resolvedConfs.length})</h3>
-            {resolvedConfs.map((c) => (
-              <div key={c.confirmation_id} className="timeline-item">
-                <div className="timeline-meta">
-                  <strong>{c.confirmation_id}</strong> ({c.case_id} · {c.step_id}) — Accepted{' '}
-                  <strong>{c.accepted_record_label}</strong> by {c.reviewer_username} (
-                  {c.reviewer_role}) at {formatUtcShort(c.reviewed_at)}
-                </div>
-                <div className="timeline-meta">Reason: {c.review_reason}</div>
               </div>
-            ))}
-          </div>
+            );
+          })
         )}
-      </section>
+      </motion.div>
+    );
+  }
 
-      <section className="screen-panel" data-testid="unmapped-events-section">
-        <div className="screen-header">
-          <div>
-            <h2 className="screen-title">Unmapped &amp; Unfamiliar Events Queue</h2>
-            <p className="screen-subtitle">
-              Unrecognized vendor/department events are preserved here for human triage rather than
-              being silently dropped.
-            </p>
-          </div>
-          <span className="tab-count">{pendingUnmapped.length} pending triage</span>
-        </div>
-
-        {unmapped.length === 0 ? (
-          <div className="empty-state">No unmapped events recorded.</div>
+  if (section === "unmapped") {
+    return (
+      <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
+        <h2 style={{ margin: 0, fontSize: "20px", color: "#0f172a" }}>Unmapped Event Triage</h2>
+        {unmappedEvents.length === 0 ? (
+          <div className="vf-surface" style={{ padding: "28px", color: "#475569" }}>No unmapped events awaiting triage.</div>
         ) : (
-          <div className="queue-list">
-            {unmapped.map((u) => (
-              <article key={u.unmapped_id} className="conflict-card">
-                <div className="screen-header">
-                  <div>
-                    <strong>
-                      {u.unmapped_id} · {u.source}:{u.source_event_type}
-                    </strong>
-                    <div className="screen-subtitle">
-                      Case {u.case_id} ({u.organ_id}) · Event ID {u.event_id} · Received{' '}
-                      {formatUtcShort(u.received_at)}
-                    </div>
-                  </div>
-                  <span
-                    className={`status-badge ${
-                      u.review_status === 'pending_review' ? 'status-at_risk' : 'status-completed'
-                    }`}
-                  >
-                    {u.review_status}
-                  </span>
+          unmappedEvents.map((u: any) => (
+            <div key={u.unmapped_id} className="vf-surface" style={{ padding: "16px 20px", display: "flex", justifyContent: "space-between", alignItems: "center", gap: "12px", flexWrap: "wrap" }}>
+              <div>
+                <div style={{ fontWeight: 700, color: "#0f172a" }}>
+                  {u.source} · {u.source_event_type}
                 </div>
-                <pre className="json-pre">{JSON.stringify(u.payload, null, 2)}</pre>
-
-                {u.review_status === 'pending_review' && canReview ? (
-                  <div className="resolve-bar">
-                    <select
-                      className="scenario-select compact-select"
-                      value={mapChoice[u.unmapped_id] ?? 'transport'}
-                      onChange={(e) =>
-                        setMapChoice((p) => ({ ...p, [u.unmapped_id]: e.target.value }))
+                <div style={{ fontSize: "12.5px", color: "#475569", marginTop: "4px" }}>
+                  Case: <strong>{u.case_id || "Unassigned"}</strong> · Status: <strong>{u.review_status}</strong>
+                </div>
+              </div>
+              {u.review_status === "pending" && canResolveQueue && (
+                <div style={{ display: "flex", gap: "8px" }}>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        await onReviewUnmapped(u.unmapped_id, "mapped", "transport", "Mapped to transport stage");
+                        onToast?.("Unmapped event mapped to workflow stage.", "success");
+                      } catch (err: any) {
+                        onToast?.(err?.message || "Triage failed.", "error");
                       }
-                    >
-                      <option value="compatibility_testing">Map to Compatibility Testing</option>
-                      <option value="theatre_booking">Map to Theatre Booking</option>
-                      <option value="transport">Map to Transportation</option>
-                      <option value="hospital_arrival">Map to Hospital Arrival</option>
-                      <option value="surgery">Map to Surgery</option>
-                    </select>
-                    <input
-                      type="text"
-                      className="text-input"
-                      placeholder="Triage notes..."
-                      value={mapNotes[u.unmapped_id] ?? ''}
-                      onChange={(e) =>
-                        setMapNotes((p) => ({ ...p, [u.unmapped_id]: e.target.value }))
+                    }}
+                    className="vf-btn-teal"
+                    style={{ padding: "8px 13px", fontSize: "12.5px" }}
+                  >
+                    Map to Transport
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        await onReviewUnmapped(u.unmapped_id, "ignored", null, "Marked non-operational");
+                        onToast?.("Unmapped event marked as ignored.", "success");
+                      } catch (err: any) {
+                        onToast?.(err?.message || "Triage failed.", "error");
                       }
-                    />
-                    <button
-                      type="button"
-                      className="btn btn-primary"
-                      onClick={() => void handleUnmappedReview(u.unmapped_id, 'mapped')}
-                    >
-                      Map to Stage
-                    </button>
-                    <button
-                      type="button"
-                      className="btn"
-                      onClick={() => void handleUnmappedReview(u.unmapped_id, 'dismissed')}
-                    >
-                      Dismiss
-                    </button>
-                  </div>
-                ) : u.reviewed_by ? (
-                  <div className="timeline-meta">
-                    Reviewed by {u.reviewed_by} at {formatUtcShort(u.reviewed_at)} ·{' '}
-                    {u.mapped_step_id ? `Mapped to ${u.mapped_step_id}` : 'Dismissed'} ·{' '}
-                    {u.review_notes}
-                  </div>
-                ) : null}
-              </article>
-            ))}
-          </div>
+                    }}
+                    style={{ padding: "8px 13px", borderRadius: "10px", border: "1px solid #cbd5e1", background: "#fff", cursor: "pointer" }}
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              )}
+            </div>
+          ))
         )}
-      </section>
-    </div>
-  );
-}
+      </motion.div>
+    );
+  }
 
-export function Phase3TimelineView({
-  token,
-  cases,
-  refreshTick,
-  onOpenCase,
-}: SharedOpsProps) {
-  const [events, setEvents] = useState<Phase3Event[]>([]);
-  const [caseFilter, setCaseFilter] = useState('');
-  const [stepFilter, setStepFilter] = useState('');
-  const [typeFilter, setTypeFilter] = useState('');
-  const [verifFilter, setVerifFilter] = useState('');
-
-  const load = useCallback(async () => {
-    const res = await fetchEvents(token, {
-      case_id: caseFilter || undefined,
-      step_id: stepFilter || undefined,
-      event_type: typeFilter.trim() || undefined,
-      verification_status: verifFilter || undefined,
-    });
-    setEvents(res.events);
-  }, [token, caseFilter, stepFilter, typeFilter, verifFilter]);
-
-  useEffect(() => {
-    void load();
-  }, [load, refreshTick]);
+  if (section === "integrations") {
+    return (
+      <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="vf-surface" style={{ padding: "22px" }}>
+        <h2 style={{ margin: "0 0 10px 0", fontSize: "20px", color: "#0f172a" }}>Feed Connections & Integration Contract</h2>
+        <p style={{ fontSize: "13.5px", color: "#475569", marginTop: 0 }}>
+          Decision-support telemetry only. External LIS, operating theatre, and courier feeds normalize into workflow events without overriding clinical authority.
+        </p>
+        <pre style={{ background: "#f8fafc", padding: "14px", borderRadius: "12px", border: "1px solid #e2e8f0", overflowX: "auto", fontSize: "12px" }}>
+          {JSON.stringify(integrationSpec || { status: "active_contract", boundary: "decision_support_only" }, null, 2)}
+        </pre>
+      </motion.div>
+    );
+  }
 
   return (
-    <section className="screen-panel" data-testid="phase3-timeline-view">
-      <div className="screen-header">
-        <div>
-          <h2 className="screen-title">Chronological Operational Event Timeline</h2>
-          <p className="screen-subtitle">
-            Complete event trace showing source system, reporting department, actual event time,
-            ViraFlow received time, and verification status.
-          </p>
-        </div>
-        <div className="controls-row">
-          <select
-            className="scenario-select compact-select"
-            value={caseFilter}
-            onChange={(e) => setCaseFilter(e.target.value)}
-            aria-label="Filter timeline by case"
-          >
-            <option value="">All Cases</option>
-            {cases.map((c) => (
-              <option key={c.case.case_id} value={c.case.case_id}>
-                {c.case.case_id}
-              </option>
-            ))}
-          </select>
-          <select
-            className="scenario-select compact-select"
-            value={stepFilter}
-            onChange={(e) => setStepFilter(e.target.value)}
-            aria-label="Filter timeline by stage"
-          >
-            <option value="">All Stages</option>
-            <option value="compatibility_testing">Compatibility Testing</option>
-            <option value="theatre_booking">Theatre Booking</option>
-            <option value="transport">Transportation</option>
-            <option value="hospital_arrival">Hospital Arrival</option>
-            <option value="surgery">Surgery</option>
-          </select>
-          <input
-            type="search"
-            className="text-input compact-input"
-            placeholder="Exact event type..."
-            value={typeFilter}
-            onChange={(e) => setTypeFilter(e.target.value)}
-            aria-label="Filter timeline by event type"
-          />
-          <select
-            className="scenario-select compact-select"
-            value={verifFilter}
-            onChange={(e) => setVerifFilter(e.target.value)}
-            aria-label="Filter timeline by verification status"
-          >
-            <option value="">All Verification States</option>
-            <option value="verified">Verified</option>
-            <option value="conflict_pending_review">Conflict Pending</option>
-            <option value="unmapped_pending_review">Unmapped Pending</option>
-            <option value="reviewed_mapped">Reviewed &amp; Mapped</option>
-          </select>
-        </div>
-      </div>
-
-      {events.length === 0 ? (
-        <div className="empty-state">No events match the current timeline filters.</div>
+    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
+      <h2 style={{ margin: 0, fontSize: "20px", color: "#0f172a" }}>Operational Audit History</h2>
+      {auditLog.length === 0 ? (
+        <div className="vf-surface" style={{ padding: "28px", color: "#475569" }}>No audit entries recorded yet.</div>
       ) : (
-        <div className="table-wrap">
-          <table className="ops-table">
+        <div className="vf-surface" style={{ padding: "12px 18px", overflowX: "auto" }}>
+          <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "13px" }}>
             <thead>
-              <tr>
-                <th>Event</th>
-                <th>Case ID</th>
-                <th>Stage</th>
-                <th>Department / Source</th>
-                <th>Event Time (UTC)</th>
-                <th>ViraFlow Received</th>
-                <th>Verification / Origin</th>
+              <tr style={{ borderBottom: "1px solid #e2e8f0", textAlign: "left", color: "#475569" }}>
+                <th style={{ padding: "10px 8px" }}>Time (UTC)</th>
+                <th style={{ padding: "10px 8px" }}>Actor</th>
+                <th style={{ padding: "10px 8px" }}>Role</th>
+                <th style={{ padding: "10px 8px" }}>Action</th>
+                <th style={{ padding: "10px 8px" }}>Target</th>
               </tr>
             </thead>
             <tbody>
-              {events.map((ev) => (
-                <tr key={ev.event_id}>
-                  <td>
-                    <strong>{ev.source_event_type}</strong>
-                    <div className="table-sub">{ev.event_id}</div>
-                  </td>
-                  <td>
-                    <button
-                      type="button"
-                      className="link-btn"
-                      onClick={() => onOpenCase(ev.case_id)}
-                    >
-                      {ev.case_id}
-                    </button>
-                  </td>
-                  <td>{ev.step_id ?? 'Unmapped'}</td>
-                  <td>
-                    {ev.department}
-                    <div className="table-sub">{ev.source}</div>
-                  </td>
-                  <td>{formatUtcShort(ev.occurred_at)}</td>
-                  <td>{formatUtcShort(ev.received_at)}</td>
-                  <td>
-                    <span className="status-badge status-pending">{ev.verification_status}</span>{' '}
-                    <span
-                      className={`conn-badge ${ev.is_simulated ? 'conn-badge-simulated' : 'conn-badge-live'}`}
-                    >
-                      {ev.is_simulated ? 'SIMULATED' : 'LIVE'}
-                    </span>
-                  </td>
+              {auditLog.map((entry: any, i: number) => (
+                <tr key={entry.audit_id || i} style={{ borderBottom: "1px solid #f1f5f9" }}>
+                  <td style={{ padding: "10px 8px", color: "#64748b", whiteSpace: "nowrap" }}>{entry.created_at_utc || entry.timestamp_utc || "—"}</td>
+                  <td style={{ padding: "10px 8px", fontWeight: 600 }}>{entry.actor_username || entry.actor || "—"}</td>
+                  <td style={{ padding: "10px 8px" }}>{entry.actor_role || entry.role || "—"}</td>
+                  <td style={{ padding: "10px 8px", color: "#0f766e", fontWeight: 600 }}>{entry.action || "—"}</td>
+                  <td style={{ padding: "10px 8px" }}>{entry.target_id || entry.case_id || "—"}</td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
       )}
-    </section>
+    </motion.div>
   );
-}
+};
 
-export function Phase3ConnectionsView({
-  token,
-  user,
-  cases,
-  onDataMutated,
-}: SharedOpsProps) {
-  const [specs, setSpecs] = useState<IntegrationSpecsResponse | null>(null);
-  const [err, setErr] = useState<string | null>(null);
-  const canEdit = user.role === 'coordinator' || user.role === 'clinical_staff';
+export default Phase3OpsScreens;
 
-  useEffect(() => {
-    fetchIntegrationSpecs(token)
-      .then(setSpecs)
-      .catch((e) => setErr((e as Error).message));
-  }, [token]);
+export const Phase3AlertCentre: React.FC<Omit<Props, "section">> = (props) => (
+  <Phase3OpsScreens {...props} section="alerts" />
+);
 
-  const toggleConn = async (caseId: string, mode: ConnectionMode) => {
-    setErr(null);
-    try {
-      await updateConnectionMode(
-        token,
-        caseId,
-        mode,
-        mode === 'unavailable' ? 'Telemetry endpoint unreachable (simulated connection fault)' : null
-      );
-      await onDataMutated();
-    } catch (e) {
-      setErr((e as Error).message);
-    }
-  };
+export const Phase3ConfirmationCentre: React.FC<Omit<Props, "section">> = (props) => (
+  <Phase3OpsScreens {...props} section="confirmations" />
+);
 
-  return (
-    <div className="phase3-stack" data-testid="phase3-connections-view">
-      <section className="screen-panel">
-        <div className="screen-header">
-          <div>
-            <h2 className="screen-title">System Connections &amp; Telemetry Provenance</h2>
-            <p className="screen-subtitle">
-              Explicit distinction between simulated feeds, live-connected endpoints, and unavailable
-              connections.
-            </p>
-          </div>
-        </div>
+export const Phase3UnmappedQueue: React.FC<Omit<Props, "section">> = (props) => (
+  <Phase3OpsScreens {...props} section="unmapped" />
+);
 
-        {err && (
-          <div className="error-banner" role="alert">
-            <span>{err}</span>
-          </div>
-        )}
+export const Phase3AuditView: React.FC<Omit<Props, "section">> = (props) => (
+  <Phase3OpsScreens {...props} section="audit" />
+);
 
-        <div className="table-wrap">
-          <table className="ops-table">
-            <thead>
-              <tr>
-                <th>Case ID</th>
-                <th>Connection State</th>
-                <th>Last Sync (UTC)</th>
-                <th>Latest Event</th>
-                <th>Error Details</th>
-                {canEdit && <th>Mode Control</th>}
-              </tr>
-            </thead>
-            <tbody>
-              {cases.map((item) => {
-                const c = item.case;
-                const badge = getConnectionBadge(c.connection_mode);
-                return (
-                  <tr key={c.case_id}>
-                    <td>
-                      <strong>{c.case_id}</strong>
-                      <div className="table-sub">
-                        {c.organ_type.toUpperCase()} · {c.organ_id}
-                      </div>
-                    </td>
-                    <td>
-                      <span className={`conn-badge ${badge.cssClass}`}>{badge.label}</span>
-                    </td>
-                    <td>{formatUtcShort(c.last_sync_at)}</td>
-                    <td>{c.latest_event_summary ?? '—'}</td>
-                    <td className="text-breach">{c.connection_error ?? 'None'}</td>
-                    {canEdit && (
-                      <td>
-                        <select
-                          className="scenario-select compact-select"
-                          value={c.connection_mode}
-                          onChange={(e) =>
-                            void toggleConn(c.case_id, e.target.value as ConnectionMode)
-                          }
-                        >
-                          <option value="simulated">Simulated</option>
-                          <option value="live">Live-Connected</option>
-                          <option value="unavailable">Unavailable</option>
-                        </select>
-                      </td>
-                    )}
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      </section>
+export const Phase3ConnectionsView: React.FC<Omit<Props, "section">> = (props) => (
+  <Phase3OpsScreens {...props} section="integrations" />
+);
 
-      <section className="screen-panel">
-        <div className="screen-header">
-          <div>
-            <h2 className="screen-title">Hospital Integration Interfaces (HL7 / FHIR / GPS)</h2>
-            <p className="screen-subtitle">
-              Documented contracts ready for hospital IT &amp; clinical governance approval. Live
-              hospital MLLP/VPN feeds are not connected in this prototype.
-            </p>
-          </div>
-          <span className="conn-badge conn-badge-simulated">CONTRACTS READY</span>
-        </div>
-
-        {specs && (
-          <div className="cases-grid">
-            {specs.interfaces.map((iface) => (
-              <article key={iface.system} className="case-card">
-                <h3 className="step-node-name">{iface.system}</h3>
-                <div className="screen-subtitle">{iface.protocol}</div>
-                <pre className="json-pre">{JSON.stringify(iface.sample_payload, null, 2)}</pre>
-              </article>
-            ))}
-          </div>
-        )}
-      </section>
-    </div>
-  );
-}
-
-export function Phase3AuditView({ token, cases, refreshTick }: SharedOpsProps) {
-  const [entries, setEntries] = useState<AuditEntry[]>([]);
-  const [caseFilter, setCaseFilter] = useState('');
-
-  useEffect(() => {
-    fetchAuditLog(token, caseFilter || undefined)
-      .then((res) => setEntries(res.audit_log))
-      .catch(() => setEntries([]));
-  }, [token, caseFilter, refreshTick]);
-
-  return (
-    <section className="screen-panel" data-testid="phase3-audit-view">
-      <div className="screen-header">
-        <div>
-          <h2 className="screen-title">Operational &amp; Verification Audit History</h2>
-          <p className="screen-subtitle">
-            Append-only audit trail of logins, case creation, timing changes, event ingestion, alert
-            updates, and human conflict resolutions.
-          </p>
-        </div>
-        <select
-          className="scenario-select compact-select"
-          value={caseFilter}
-          onChange={(e) => setCaseFilter(e.target.value)}
-          aria-label="Filter audit log by case"
-        >
-          <option value="">All Cases &amp; Auth Events</option>
-          {cases.map((c) => (
-            <option key={c.case.case_id} value={c.case.case_id}>
-              {c.case.case_id}
-            </option>
-          ))}
-        </select>
+export const Phase3TimelineView: React.FC<{ cases?: any[]; auditLog?: any[]; onSelectCase?: (caseId: string) => void }> = ({
+  cases = [],
+  auditLog = [],
+  onSelectCase,
+}) => (
+  <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
+    <h2 style={{ margin: 0, fontSize: "20px", color: "#0f172a" }}>Live Event & Stage Timeline</h2>
+    {cases.length === 0 && auditLog.length === 0 ? (
+      <div className="vf-surface" style={{ padding: "28px", color: "#475569" }}>
+        No workflow events recorded yet.
       </div>
-
-      {entries.length === 0 ? (
-        <div className="empty-state">No audit records found.</div>
-      ) : (
-        <div className="table-wrap">
-          <table className="ops-table">
-            <thead>
-              <tr>
-                <th>Timestamp (UTC)</th>
-                <th>Action</th>
-                <th>Actor / Role</th>
-                <th>Case</th>
-                <th>Entity</th>
-                <th>Details</th>
-              </tr>
-            </thead>
-            <tbody>
-              {entries.map((e) => (
-                <tr key={e.audit_id}>
-                  <td>{formatUtcShort(e.timestamp)}</td>
-                  <td>
-                    <strong>{e.action}</strong>
-                    <div className="table-sub">{e.audit_id}</div>
-                  </td>
-                  <td>
-                    {e.actor_username}
-                    <div className="table-sub">{e.actor_role}</div>
-                  </td>
-                  <td>{e.case_id ?? '—'}</td>
-                  <td>
-                    {e.entity_type}
-                    {e.entity_id ? ` (${e.entity_id})` : ''}
-                  </td>
-                  <td>
-                    <code className="audit-code">{JSON.stringify(e.details)}</code>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-    </section>
-  );
-}
+    ) : (
+      <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
+        {cases.map((c: any) => (
+          <div
+            key={c.case_id}
+            onClick={() => onSelectCase?.(c.case_id)}
+            className="vf-surface"
+            style={{ padding: "16px 20px", cursor: onSelectCase ? "pointer" : "default", display: "flex", justifyContent: "space-between", alignItems: "center", gap: "12px", flexWrap: "wrap" }}
+          >
+            <div>
+              <div style={{ fontWeight: 700, color: "#0f172a" }}>
+                {c.case_id} · {c.organ_id} ({String(c.organ_type || "").toUpperCase()})
+              </div>
+              <div style={{ fontSize: "12.5px", color: "#475569", marginTop: "4px" }}>
+                Completed: {(c.timing?.completed_steps || []).length} · Active: {(c.timing?.active_steps || []).length} · Delayed: {(c.timing?.delayed_steps || []).length}
+              </div>
+            </div>
+            <span style={{ fontSize: "12.5px", fontWeight: 600, color: "#0f766e" }}>Inspect Case →</span>
+          </div>
+        ))}
+      </div>
+    )}
+  </motion.div>
+);

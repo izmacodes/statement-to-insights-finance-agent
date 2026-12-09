@@ -1270,3 +1270,93 @@ body {
 .vf-btn-primary:active:not(:disabled) {
   transform: translateY(0px);
 }
+
+
+/* === ViraFlow Clinical Light Theme & Motion System === */
+:root {
+  --bg-canvas: #f8fafc;
+  --bg-card: #ffffff;
+  --bg-subtle: #f1f5f9;
+  --ink-navy: #0f172a;
+  --ink-slate: #475569;
+  --teal-primary: #0f766e;
+  --teal-hover: #115e59;
+  --teal-soft: #ccfbf1;
+  --navy-accent: #1e293b;
+  --border-soft: #e2e8f0;
+  --shadow-card: 0 4px 20px rgba(15, 23, 42, 0.05);
+  --shadow-card-hover: 0 12px 28px rgba(15, 118, 110, 0.11);
+}
+
+body {
+  background-color: var(--bg-canvas) !important;
+  color: var(--ink-navy) !important;
+  font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+
+@keyframes vfPulse {
+  0% { transform: scale(0.95); opacity: 0.8; }
+  70% { transform: scale(1.4); opacity: 0; }
+  100% { transform: scale(1.4); opacity: 0; }
+}
+
+@keyframes vfShimmer {
+  0% { background-position: -200% 0; }
+  100% { background-position: 200% 0; }
+}
+
+.vf-pulse-dot {
+  position: relative;
+  width: 9px;
+  height: 9px;
+  border-radius: 9999px;
+  background: #0d9488;
+  display: inline-block;
+}
+
+.vf-pulse-dot::after {
+  content: "";
+  position: absolute;
+  inset: -3px;
+  border-radius: 9999px;
+  border: 2px solid #0d9488;
+  animation: vfPulse 2s infinite ease-out;
+}
+
+.vf-surface {
+  background: var(--bg-card);
+  border: 1px solid var(--border-soft);
+  border-radius: 16px;
+  box-shadow: var(--shadow-card);
+  transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+}
+
+.vf-surface:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-card-hover);
+  border-color: #99f6e4;
+}
+
+.vf-skeleton {
+  background: linear-gradient(90deg, #f1f5f9 25%, #e2e8f0 50%, #f1f5f9 75%);
+  background-size: 200% 100%;
+  animation: vfShimmer 1.4s infinite linear;
+  border-radius: 12px;
+}
+
+.vf-btn-teal {
+  background: linear-gradient(135deg, #0f172a 0%, #0f766e 100%);
+  color: #ffffff;
+  border: none;
+  border-radius: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: 0 6px 16px rgba(15, 23, 42, 0.16);
+  transition: transform 0.16s ease, box-shadow 0.16s ease, filter 0.16s ease;
+}
+
+.vf-btn-teal:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0 10px 22px rgba(15, 118, 110, 0.25);
+  filter: brightness(1.05);
+}

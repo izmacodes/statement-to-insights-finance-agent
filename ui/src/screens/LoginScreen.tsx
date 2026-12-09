@@ -1,5 +1,14 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { motion } from "framer-motion";
+
+interface DemoAccount {
+  username: string;
+  password?: string;
+  role: "coordinator" | "clinical_staff" | "reviewer";
+  display_name: string;
+  title: string;
+  capabilities?: string[];
+}
 
 interface LoginScreenProps {
   onLogin: (username: string, password: string) => Promise<void>;
@@ -7,393 +16,333 @@ interface LoginScreenProps {
   loading?: boolean;
 }
 
-const ROLE_PRESETS = [
+const FALLBACK_ACCOUNTS: DemoAccount[] = [
   {
-    role: "Transplant Coordinator",
-    badge: "Full Operations",
     username: "coord.arya",
     password: "MinizCoord@2026",
-    person: "Dr. Arya Menon",
-    summary: "End-to-end workflow tracking, case intake, viability thresholds, alerts & conflict sign-off.",
-    accent: "#0f766e",
-    bg: "#f0fdfa",
+    role: "coordinator",
+    display_name: "Dr. Arya Menon",
+    title: "Transplant Coordinator · Full Control",
   },
   {
-    role: "Clinical & Theatre Staff",
-    badge: "Perioperative & Lab",
     username: "clin.rohan",
     password: "MinizClin@2026",
-    person: "Rohan Kulkarni, RN",
-    summary: "Live stage telemetry, feed status updates & alert acknowledgement.",
-    accent: "#0284c7",
-    bg: "#f0f9ff",
+    role: "clinical_staff",
+    display_name: "Rohan Kulkarni, RN",
+    title: "Clinical Staff · Monitoring & Event Ingestion",
   },
   {
-    role: "Quality & Audit Reviewer",
-    badge: "Governance & Triage",
     username: "rev.meera",
     password: "MinizRev@2026",
-    person: "Dr. Meera Nair",
-    summary: "Read-only timeline inspection, discrepancy resolution, unmapped event triage & audit logs.",
-    accent: "#4f46e5",
-    bg: "#eef2ff",
+    role: "reviewer",
+    display_name: "Dr. Meera Nair",
+    title: "Conflict & Quality Reviewer · Audit & Triage",
   },
 ];
 
 export const LoginScreen: React.FC<LoginScreenProps> = ({ onLogin, error, loading = false }) => {
+  const [accounts, setAccounts] = useState<DemoAccount[]>(FALLBACK_ACCOUNTS);
   const [username, setUsername] = useState("coord.arya");
   const [password, setPassword] = useState("MinizCoord@2026");
-  const [selectedRole, setSelectedRole] = useState("coord.arya");
+  const [showPassword, setShowPassword] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    fetch("/api/v3/auth/demo-accounts")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((res) => {
+        if (active && Array.isArray(res?.accounts) && res.accounts.length > 0) {
+          setAccounts(res.accounts);
+        }
+      })
+      .catch(() => {
+        // Keep fallback accounts if backend is starting up
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const isBusy = loading || submitting;
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!username.trim() || !password.trim() || isBusy) return;
+  const performLogin = async (u: string, p: string) => {
+    if (!u.trim()) {
+      setFormError("Please enter your staff username.");
+      return;
+    }
+    if (!p) {
+      setFormError("Please enter your password.");
+      return;
+    }
+    setFormError(null);
     setSubmitting(true);
     try {
-      await onLogin(username.trim(), password);
+      await onLogin(u.trim(), p);
     } finally {
       setSubmitting(false);
     }
   };
 
-  const handleQuickRole = async (acct: typeof ROLE_PRESETS[number], autoLaunch: boolean) => {
-    setSelectedRole(acct.username);
-    setUsername(acct.username);
-    setPassword(acct.password);
-    if (autoLaunch && !isBusy) {
-      setSubmitting(true);
-      try {
-        await onLogin(acct.username, acct.password);
-      } finally {
-        setSubmitting(false);
-      }
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isBusy) {
+      await performLogin(username, password);
     }
   };
+
+  const selectAccount = (acct: DemoAccount) => {
+    setUsername(acct.username);
+    if (acct.password) {
+      setPassword(acct.password);
+    }
+    setFormError(null);
+  };
+
+  const displayError = formError || error;
 
   return (
     <div
       style={{
         minHeight: "100vh",
+        background: "linear-gradient(145deg, #f8fafc 0%, #edf6f5 52%, #f8fafc 100%)",
         display: "flex",
         alignItems: "center",
         justifyContent: "center",
-        padding: "32px 20px",
+        padding: "28px 18px",
       }}
     >
       <motion.div
-        initial={{ opacity: 0, y: 18 }}
+        initial={{ opacity: 0, y: 16 }}
         animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
+        transition={{ duration: 0.38, ease: [0.22, 1, 0.36, 1] }}
         style={{
           width: "100%",
-          maxWidth: "1060px",
+          maxWidth: "1020px",
           display: "grid",
           gridTemplateColumns: "repeat(auto-fit, minmax(340px, 1fr))",
-          gap: "28px",
-          alignItems: "stretch",
+          borderRadius: "24px",
+          overflow: "hidden",
+          background: "#ffffff",
+          border: "1px solid #e2e8f0",
+          boxShadow: "0 24px 60px rgba(15, 23, 42, 0.08)",
         }}
       >
-        {/* Left Panel: Sign-In Form */}
+        {/* Left: Deep Navy + Teal Clinical Overview */}
         <div
           style={{
-            background: "#ffffff",
-            borderRadius: "22px",
+            background: "linear-gradient(160deg, #0f172a 0%, #115e59 100%)",
+            color: "#ffffff",
             padding: "36px",
-            border: "1px solid #e2e8f0",
-            boxShadow: "0 18px 40px rgba(15, 23, 42, 0.06)",
             display: "flex",
             flexDirection: "column",
             justifyContent: "space-between",
           }}
         >
           <div>
-            <div style={{ display: "flex", alignItems: "center", gap: "12px", marginBottom: "20px" }}>
-              <motion.div
-                animate={{ scale: [1, 1.06, 1] }}
-                transition={{ duration: 2.8, repeat: Infinity, ease: "easeInOut" }}
-                style={{
-                  width: "44px",
-                  height: "44px",
-                  borderRadius: "14px",
-                  background: "linear-gradient(135deg, #0f766e 0%, #0284c7 100%)",
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  color: "#ffffff",
-                  fontWeight: 800,
-                  fontSize: "18px",
-                  boxShadow: "0 8px 20px rgba(15, 118, 110, 0.25)",
-                }}
-              >
-                VF
-              </motion.div>
-              <div>
-                <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                  <span style={{ fontWeight: 700, fontSize: "17px", color: "#0f172a" }}>ViraFlow</span>
-                  <span
-                    style={{
-                      display: "inline-flex",
-                      alignItems: "center",
-                      gap: "6px",
-                      fontSize: "11px",
-                      fontWeight: 600,
-                      color: "#0f766e",
-                      background: "#f0fdfa",
-                      border: "1px solid #99f6e4",
-                      padding: "2px 9px",
-                      borderRadius: "999px",
-                    }}
-                  >
-                    <span className="vf-live-dot" /> LIVE MONITOR
-                  </span>
-                </div>
-                <div style={{ fontSize: "12.5px", color: "#64748b", marginTop: "2px" }}>
-                  Hospital Transplant Operations & Viability Telemetry
-                </div>
-              </div>
-            </div>
-
-            <h1 style={{ fontSize: "26px", fontWeight: 750, color: "#0f172a", margin: "0 0 8px 0", letterSpacing: "-0.02em" }}>
-              Authorized Clinical Sign-In
-            </h1>
-            <p style={{ fontSize: "14px", color: "#475569", lineHeight: 1.55, margin: "0 0 24px 0" }}>
-              Centralized cold-ischemia countdown tracking, multi-stage workflow coordination, discrepancy verification, and immutable audit history.
-            </p>
-
-            <form onSubmit={handleSubmit} style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
-              <div>
-                <label
-                  htmlFor="vf-username"
-                  style={{ display: "block", fontSize: "12.5px", fontWeight: 600, color: "#334155", marginBottom: "6px" }}
-                >
-                  Staff Username
-                </label>
-                <input
-                  id="vf-username"
-                  type="text"
-                  value={username}
-                  onChange={(e) => setUsername(e.target.value)}
-                  placeholder="e.g. coord.arya"
-                  autoComplete="username"
-                  style={{
-                    width: "100%",
-                    boxSizing: "border-box",
-                    padding: "12px 14px",
-                    borderRadius: "12px",
-                    border: "1px solid #cbd5e1",
-                    background: "#f8fafc",
-                    fontSize: "14px",
-                    color: "#0f172a",
-                    outline: "none",
-                  }}
-                />
-              </div>
-
-              <div>
-                <label
-                  htmlFor="vf-password"
-                  style={{ display: "block", fontSize: "12.5px", fontWeight: 600, color: "#334155", marginBottom: "6px" }}
-                >
-                  Password
-                </label>
-                <input
-                  id="vf-password"
-                  type="password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Enter staff password"
-                  autoComplete="current-password"
-                  style={{
-                    width: "100%",
-                    boxSizing: "border-box",
-                    padding: "12px 14px",
-                    borderRadius: "12px",
-                    border: "1px solid #cbd5e1",
-                    background: "#f8fafc",
-                    fontSize: "14px",
-                    color: "#0f172a",
-                    outline: "none",
-                  }}
-                />
-              </div>
-
-              {error && (
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "28px" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: "11px" }}>
                 <motion.div
-                  initial={{ opacity: 0, y: -4 }}
-                  animate={{ opacity: 1, y: 0 }}
+                  animate={{ scale: [1, 1.05, 1] }}
+                  transition={{ duration: 2.8, repeat: Infinity, ease: "easeInOut" }}
                   style={{
-                    padding: "10px 14px",
-                    borderRadius: "10px",
-                    background: "#fef2f2",
-                    border: "1px solid #fecaca",
-                    color: "#b91c1c",
-                    fontSize: "13px",
-                    fontWeight: 500,
+                    width: "42px",
+                    height: "42px",
+                    borderRadius: "12px",
+                    background: "rgba(255,255,255,0.14)",
+                    border: "1px solid rgba(255,255,255,0.25)",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    fontWeight: 800,
+                    fontSize: "16px",
                   }}
                 >
-                  {error}
+                  MZ
                 </motion.div>
-              )}
-
-              <motion.button
-                whileHover={{ scale: 1.01 }}
-                whileTap={{ scale: 0.99 }}
-                type="submit"
-                disabled={isBusy}
-                className="vf-btn-primary"
-                style={{
-                  padding: "13px 18px",
-                  fontSize: "14.5px",
-                  marginTop: "4px",
-                }}
-              >
-                {isBusy ? "Authenticating Session..." : "Sign In to Transplant Operations →"}
-              </motion.button>
-            </form>
-          </div>
-
-          <div
-            style={{
-              marginTop: "24px",
-              padding: "12px 14px",
-              borderRadius: "12px",
-              background: "#f8fafc",
-              border: "1px solid #e2e8f0",
-              fontSize: "12px",
-              color: "#475569",
-              lineHeight: 1.5,
-            }}
-          >
-            <strong style={{ color: "#0f172a" }}>Clinical Governance Boundary:</strong> Operational decision-support and workflow monitoring only. This system never allocates organs, determines compatibility, authorizes surgery, or overrides clinicians and statutory authorities.
-          </div>
-        </div>
-
-        {/* Right Panel: Interactive Role Selector Cards */}
-        <div
-          style={{
-            background: "rgba(255, 255, 255, 0.85)",
-            backdropFilter: "blur(12px)",
-            borderRadius: "22px",
-            padding: "32px",
-            border: "1px solid #e2e8f0",
-            boxShadow: "0 18px 40px rgba(15, 23, 42, 0.05)",
-            display: "flex",
-            flexDirection: "column",
-            justifyContent: "space-between",
-          }}
-        >
-          <div>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "8px" }}>
+                <div>
+                  <div style={{ fontWeight: 700, fontSize: "16px" }}>MINIZ</div>
+                  <div style={{ fontSize: "12px", color: "#99f6e4" }}>Hospital Transplant Operations</div>
+                </div>
+              </div>
               <span
                 style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "6px",
                   fontSize: "11px",
-                  fontWeight: 700,
-                  letterSpacing: "0.06em",
-                  textTransform: "uppercase",
-                  color: "#0f766e",
-                  background: "#ccfbf1",
+                  fontWeight: 600,
+                  background: "rgba(255,255,255,0.12)",
                   padding: "4px 10px",
                   borderRadius: "999px",
                 }}
               >
-                Role-Based Access
+                <span className="vf-pulse-dot" /> LIVE
               </span>
-              <span style={{ fontSize: "12px", color: "#64748b" }}>Click any role to launch</span>
             </div>
 
-            <h2 style={{ fontSize: "20px", fontWeight: 700, color: "#0f172a", margin: "8px 0 4px 0" }}>
-              Hospital Operations Workspace
+            <h2 style={{ fontSize: "27px", fontWeight: 750, lineHeight: 1.2, margin: "0 0 12px 0" }}>
+              Real-Time Workflow & Viability Coordination
             </h2>
-            <p style={{ fontSize: "13.5px", color: "#64748b", margin: "0 0 20px 0" }}>
-              Choose your clinical workstation profile to inspect live organ viability timelines and team alerts.
+            <p style={{ fontSize: "14px", color: "#cbd5e1", lineHeight: 1.6, margin: "0 0 24px 0" }}>
+              Track Compatibility Testing, Theatre Booking, Transportation, Hospital Arrival, and Surgery with live viability countdowns, conflict verification, and audit logging.
             </p>
 
-            <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
-              {ROLE_PRESETS.map((acct, index) => {
-                const active = selectedRole === acct.username;
-                return (
-                  <motion.div
-                    key={acct.username}
-                    initial={{ opacity: 0, x: 14 }}
-                    animate={{ opacity: 1, x: 0 }}
-                    transition={{ delay: 0.08 * index, duration: 0.35 }}
-                    whileHover={{ y: -2 }}
-                    onClick={() => handleQuickRole(acct, false)}
-                    style={{
-                      padding: "16px 18px",
-                      borderRadius: "16px",
-                      background: active ? acct.bg : "#ffffff",
-                      border: active ? `1.5px solid ${acct.accent}` : "1px solid #e2e8f0",
-                      boxShadow: active ? "0 8px 22px rgba(15, 118, 110, 0.1)" : "0 2px 6px rgba(15, 23, 42, 0.03)",
-                      cursor: "pointer",
-                      transition: "all 0.2s ease",
-                    }}
-                  >
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
-                      <div>
-                        <div style={{ fontWeight: 700, fontSize: "15px", color: "#0f172a" }}>{acct.role}</div>
-                        <div style={{ fontSize: "12.5px", color: acct.accent, fontWeight: 600, marginTop: "2px" }}>
-                          {acct.person} · <span style={{ fontFamily: "monospace" }}>{acct.username}</span>
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleQuickRole(acct, true);
-                        }}
-                        style={{
-                          padding: "7px 13px",
-                          borderRadius: "10px",
-                          border: `1px solid ${acct.accent}`,
-                          background: active ? acct.accent : "#ffffff",
-                          color: active ? "#ffffff" : acct.accent,
-                          fontSize: "12.5px",
-                          fontWeight: 600,
-                          cursor: "pointer",
-                          whiteSpace: "nowrap",
-                        }}
-                      >
-                        Launch →
-                      </button>
-                    </div>
-                    <p style={{ fontSize: "12.5px", color: "#475569", margin: "8px 0 0 0", lineHeight: 1.45 }}>
-                      {acct.summary}
-                    </p>
-                  </motion.div>
-                );
-              })}
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: "10px" }}>
+              {[
+                { val: "5", label: "Workflow Stages" },
+                { val: "RBAC", label: "Role Enforced" },
+                { val: "SSE", label: "Live Telemetry" },
+              ].map((s) => (
+                <div
+                  key={s.label}
+                  style={{
+                    padding: "12px",
+                    borderRadius: "12px",
+                    background: "rgba(255,255,255,0.08)",
+                    border: "1px solid rgba(255,255,255,0.12)",
+                  }}
+                >
+                  <div style={{ fontSize: "16px", fontWeight: 750, color: "#99f6e4" }}>{s.val}</div>
+                  <div style={{ fontSize: "11.5px", color: "#e2e8f0", marginTop: "2px" }}>{s.label}</div>
+                </div>
+              ))}
             </div>
           </div>
 
-          <div
-            style={{
-              marginTop: "20px",
-              display: "grid",
-              gridTemplateColumns: "repeat(3, 1fr)",
-              gap: "10px",
-              paddingTop: "16px",
-              borderTop: "1px solid #e2e8f0",
-              textAlign: "center",
-            }}
-          >
-            <div>
-              <div style={{ fontSize: "16px", fontWeight: 750, color: "#0f766e" }}>5 Stages</div>
-              <div style={{ fontSize: "11.5px", color: "#64748b" }}>End-to-End Tracking</div>
-            </div>
-            <div>
-              <div style={{ fontSize: "16px", fontWeight: 750, color: "#0284c7" }}>Real-Time</div>
-              <div style={{ fontSize: "11.5px", color: "#64748b" }}>SSE Viability Stream</div>
-            </div>
-            <div>
-              <div style={{ fontSize: "16px", fontWeight: 750, color: "#4f46e5" }}>Verified</div>
-              <div style={{ fontSize: "11.5px", color: "#64748b" }}>Human Conflict Audit</div>
-            </div>
+          <div style={{ marginTop: "24px", fontSize: "12px", color: "#99f6e4", lineHeight: 1.5 }}>
+            Decision-support and workflow monitoring only. MINIZ never allocates organs, determines compatibility, authorizes surgery, or overrides clinicians or statutory authorities.
           </div>
+        </div>
+
+        {/* Right: Sign-In Form + Role Autofill */}
+        <div style={{ padding: "36px", display: "flex", flexDirection: "column", justifyContent: "center" }}>
+          <h1 style={{ fontSize: "23px", fontWeight: 750, color: "#0f172a", margin: "0 0 6px 0" }}>
+            Authorized Staff Sign-In
+          </h1>
+          <p style={{ fontSize: "13.5px", color: "#475569", margin: "0 0 20px 0" }}>
+            Select a hospital role to autofill credentials or enter your staff login details.
+          </p>
+
+          <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", marginBottom: "18px" }}>
+            {accounts.map((acct) => {
+              const active = username === acct.username;
+              return (
+                <button
+                  key={acct.username}
+                  type="button"
+                  onClick={() => selectAccount(acct)}
+                  style={{
+                    padding: "7px 11px",
+                    borderRadius: "10px",
+                    border: active ? "1.5px solid #0f766e" : "1px solid #cbd5e1",
+                    background: active ? "#f0fdfa" : "#f8fafc",
+                    color: "#0f172a",
+                    fontSize: "12px",
+                    fontWeight: 600,
+                    cursor: "pointer",
+                  }}
+                >
+                  {acct.display_name} ({acct.role.replace("_", " ")})
+                </button>
+              );
+            })}
+          </div>
+
+          <form onSubmit={handleSubmit} style={{ display: "flex", flexDirection: "column", gap: "15px" }}>
+            <div>
+              <label htmlFor="staff-username" style={{ display: "block", fontSize: "12.5px", fontWeight: 600, color: "#0f172a", marginBottom: "6px" }}>
+                Staff Username
+              </label>
+              <input
+                id="staff-username"
+                type="text"
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                placeholder="e.g. coord.arya"
+                style={{
+                  width: "100%",
+                  boxSizing: "border-box",
+                  padding: "11px 14px",
+                  borderRadius: "11px",
+                  border: "1px solid #cbd5e1",
+                  background: "#f8fafc",
+                  color: "#0f172a",
+                  fontSize: "14px",
+                }}
+              />
+            </div>
+
+            <div>
+              <label htmlFor="staff-password" style={{ display: "block", fontSize: "12.5px", fontWeight: 600, color: "#0f172a", marginBottom: "6px" }}>
+                Password
+              </label>
+              <div style={{ position: "relative" }}>
+                <input
+                  id="staff-password"
+                  type={showPassword ? "text" : "password"}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Enter staff password"
+                  style={{
+                    width: "100%",
+                    boxSizing: "border-box",
+                    padding: "11px 64px 11px 14px",
+                    borderRadius: "11px",
+                    border: "1px solid #cbd5e1",
+                    background: "#f8fafc",
+                    color: "#0f172a",
+                    fontSize: "14px",
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((v) => !v)}
+                  style={{
+                    position: "absolute",
+                    right: "10px",
+                    top: "50%",
+                    transform: "translateY(-50%)",
+                    background: "transparent",
+                    border: "none",
+                    color: "#0f766e",
+                    fontSize: "12px",
+                    fontWeight: 600,
+                    cursor: "pointer",
+                  }}
+                >
+                  {showPassword ? "Hide" : "Show"}
+                </button>
+              </div>
+            </div>
+
+            {displayError && (
+              <div
+                role="alert"
+                style={{
+                  padding: "10px 13px",
+                  borderRadius: "10px",
+                  background: "#fef2f2",
+                  border: "1px solid #fecaca",
+                  color: "#b91c1c",
+                  fontSize: "13px",
+                  fontWeight: 500,
+                }}
+              >
+                {displayError}
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={isBusy}
+              className="vf-btn-teal"
+              style={{ padding: "12.5px 16px", fontSize: "14px" }}
+            >
+              {isBusy ? "Signing In..." : "Sign In to Operations"}
+            </button>
+          </form>
         </div>
       </motion.div>
     </div>

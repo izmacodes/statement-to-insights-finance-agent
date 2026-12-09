@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { default as React, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { fetchJourney, fetchScenarios, streamScenarioEvents } from '../api';
 import { StatusIcon } from '../components/StatusIcon';
 import type { JourneyViewModel } from '../parser';

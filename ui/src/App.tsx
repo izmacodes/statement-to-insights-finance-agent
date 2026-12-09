@@ -1,5 +1,5 @@
 import { MotionConfig } from 'framer-motion';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { default as React, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   fetchAuthMe,
   fetchCases,

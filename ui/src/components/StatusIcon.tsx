@@ -1,3 +1,4 @@
+import React from 'react';
 import type { StatusMeta } from '../status';
 
 interface StatusIconProps {
